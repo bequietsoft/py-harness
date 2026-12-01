@@ -6,19 +6,21 @@ import argparse
 import requests
 import json
 import time
+import re
 
-C_SYS = "\033[20m"       # св.серый
+C_SYS = "\033[38;5;180m" # песочный
 C_RAW = "\033[90m"       # т.серый
 C_MDL = "\033[38;5;214m" # оранжевый
 C_USR = "\033[38;5;114m" # салатовый
+C_ERR = "\033[38;5;196m" # красный
 C_RST = "\033[0m"        # по умолчанию
+C_WRN = "\033[38;5;226m" # жёлтый
 
 MODEL         = "lfm3:1.7b"
-BASE_URL_PORT = "http://localhost:11434"
+ENDPOINT      = "http://localhost:11434"
 MAX_HISTORY   = 20
 MAX_AUTO_RUNS = 2
 
-TOOLS = ["message", "read", "write", "edit", "execute"]
 
 def parse_args():
     p = argparse.ArgumentParser(prog="py-harness")
@@ -29,12 +31,12 @@ def parse_args():
 
 def ensure_model():
     try:
-        r = requests.get(f"{BASE_URL_PORT}/api/tags", timeout=5)
+        r = requests.get(f"{ENDPOINT}/api/tags", timeout=5)
         r.raise_for_status()
         installed = [m["name"] for m in r.json()["models"]]
         if MODEL not in installed:
             print(f"model {MODEL} not found, downloading...")
-            with requests.post(f"{BASE_URL_PORT}/api/pull", json={"name": MODEL}, stream=True) as pull:
+            with requests.post(f"{ENDPOINT}/api/pull", json={"name": MODEL}, stream=True) as pull:
                 for line in pull.iter_lines():
                     if not line:
                         continue
@@ -50,8 +52,10 @@ def ensure_model():
     return True
 
 def check_capabilities():
-    caps = requests.post(f"{BASE_URL_PORT}/api/show", json={"name": MODEL}).json()
-    print(f"{C_SYS}{BASE_URL_PORT}/{MODEL} {C_SYS}{caps.get('capabilities')}{C_RST}\n")
+    caps = requests.post(f"{ENDPOINT}/api/show", json={"name": MODEL}).json()
+    print(f"{C_SYS}ep: {ENDPOINT}")
+    print(f"model: {MODEL}")
+    print(f"caps: {caps.get('capabilities')}{C_RST}\n")
     return "tools" in caps.get("capabilities", [])
 
 def trim_history(history):
@@ -63,7 +67,7 @@ def make_payload(history):
     return {
         "model":  MODEL,
         "format": SYSTEM_SCHEMA,
-        "stream": False,
+        "stream": True,
         "think":  False,
         "messages": trim_history(history),
         "options": {
@@ -107,15 +111,16 @@ class Stats:
 
         parts = []
         if gen_n and gen_s:
-            parts.append(f"gen: {gen_n} tok за {gen_s:.2f}s = {gen_n / gen_s:.1f} tok/s")
+            parts.append(f"gen: {gen_n / gen_s:.1f} tok/s")
         if self.live_rate is not None:
             parts.append(f"live: {self.live_rate:.1f} tok/s")
         if pr_n and pr_s:
-            parts.append(f"prompt: {pr_n} tok за {pr_s:.2f}s = {pr_n / pr_s:.1f} tok/s")
+            parts.append(f"prompt: {pr_n / pr_s:.1f} tok/s")
+
+        parts.append(f"context: {context_size} ")
+        parts.append(f"wall time: {self.total:.2f}s")
         if parts:
             print(f"{C_RAW}{' | '.join(parts)}{C_RST}")
-
-        print(f"{C_RAW}context size: {context_size}, wall time: {self.total:.2f}s{C_RST}")
 
 def stream_chat(history):
     """
@@ -126,7 +131,7 @@ def stream_chat(history):
     stats = Stats()
     reply = ""
     with requests.post(
-        f"{BASE_URL_PORT}/api/chat", 
+        f"{ENDPOINT}/api/chat", 
         json = make_payload(history),
         stream = True, timeout = 120) as r:
 
@@ -151,17 +156,17 @@ def parse_reply(raw: str) -> dict:
 
     if not isinstance(reply, dict):
         raise ValueError("reply is not an object")
+
+    if reply.get("tool") not in TOOLS:
+        raise ValueError(f"unknown tool: {reply.get('tool')!r}")
     
     if not isinstance(reply.get("answer"), str):
         raise ValueError("field 'answer' must be a string")
     
-    if reply.get("tool") not in TOOLS:
-        raise ValueError(f"unknown tool: {reply.get('tool')!r}")
-    
-    reply["code"] = reply.get("code") or ""
+    reply["content"] = reply.get("content") or ""
 
     if reply["tool"] in ("message", "read", "edit"):
-        reply["code"] = "" # инвариант: не write/execute — кода нет
+        reply["content"] = ""   # инвариант: не write/execute — содержимого нет
 
     return reply
 
@@ -201,39 +206,52 @@ def run_cpp_code(code: str, timeout_compile: int = 30, timeout_run: int = 10) ->
             report += f"\nstderr:\n{rp.stderr}"
         return report
 
-def test(): {
+def strip_fences(text: str) -> str:
+    return re.sub(
+        r"^\s*```[a-z]*\n?|```\s*$", "", text, flags=re.MULTILINE
+    ).strip()
 
-}
+TOOLS = ["message", "read", "write", "edit", "execute"]
 
 SYSTEM_SCHEMA = {
     "type": "object",
     "properties": {
+
         "tool": {
             "type": "string",
             "enum": TOOLS,
         },
+
+        "target": {
+            "type": "string",
+            "description": "Path or URL."
+        },
+
+        "content": {
+            "type": "string", 
+            "description": "Code or text"
+        },
+
         "answer": {
             "type": "string", 
-            "description": "Brief human-readable response"},
-        
-        "code": {
-            "type": "string", 
-            "description": "Full C++ program; MUST be empty unless tool is write or execute"},
+            "description": "Simple brief one short sentence."
+                           "Never include code here."
+        }
     },
-    "required": ["answer", "tool", "code"],
+    
+    "required": ["tool", "answer", "target", "content"],
 }
 
-# SYSTEM_PROMPT = \
-#     "You are best and fastest code assistent. \
-#     Your response always is one of tools. \
-#     Your tools is only: message, read, write, edit, execute. \
-#     Always answer in the given JSON schema."
-
 SYSTEM_PROMPT = (
-    "You are a fast coding assistant. Reply with exactly one tool call as JSON. "
-    "Tools: message (plain talk, code empty), write (return full C++ program in code), "
-    "execute (run the code in 'code'), read/edit (not implemented — use message). "
-    "Never put plain text in the code field."
+    "You are a fast coding assistant. "
+    "Reply with exactly one tool call as JSON. "
+    "Tools: "
+    "message (plain talk, 'content' field is empty), "
+    "write (return full program code in 'content' field), "
+    "execute (run the code in 'target' field), "
+    "read (not implemented — use message), "
+    "edit (not implemented — use message). "
+    "Never put plain text or markdown fences in the 'content' field."
 )
 
 
@@ -250,66 +268,57 @@ def main():
 
     try:
         while True:
-            try:
-                user_input = input(f"{C_USR}user: ").strip()
-            except (KeyboardInterrupt, EOFError):   # Ctrl+C / Ctrl+D
-                print(f"\r{C_MDL}model: bye{C_RST}")
-                break
 
+            try:
+                user_input = input(f"{C_USR}user: {C_RST}").strip()
+            except (KeyboardInterrupt, EOFError):
+                print(f"\r{C_MDL}model: {C_RST} bye")
+                break
             if not user_input or user_input.lower() in ("exit", "quit", "bye"):
                 break
 
             history.append({"role": "user", "content": user_input})
             auto_runs = 0
             prev_code = None
-            code = None
 
-            while True: # модель → инструмент → модель
-                
-                print(f"{C_RAW}model(raw): ", end="")
+            
+            while True:  
+                print(f"{C_RAW}raw: ", end="")
                 try:
                     raw, stats = stream_chat(history)
                     parsed = parse_reply(raw)
                 except (ValueError, KeyError) as e:
-                    print(f"\n{C_RAW}invalid reply: {e}{C_RST}\n")
-                    history.pop()
+                    print(f"\n{C_ERR}invalid reply: {e}{C_RST}\n")
                     break
 
-                print()
                 stats.print(len(history))
+                content = parsed["content"]
 
-                prev_code = code
-                code = parsed["code"]
-                
-                print(f"{C_MDL}model: {parsed['answer']}")
-                if code:
-                    print(f"{C_RAW}code:\n{code}")
+                print(f"{C_MDL}model: {C_RST}{parsed['answer']}")
+                if content:
+                    print(f"{C_RAW}content:\n{content}{C_RST}")
 
-                
-                if parsed["tool"] in ("write", "execute") and code \
-                    and code != prev_code and auto_runs < MAX_AUTO_RUNS:
-
+                if parsed["tool"] in ("write", "execute") and content \
+                        and content != prev_code and auto_runs < MAX_AUTO_RUNS:
                     auto_runs += 1
-                    run_report = run_cpp_code(code)
-                    print(f"{C_RAW}----- run {auto_runs} -----\n{run_report}----- end -----{C_RST}\n")
+                    prev_code = content
+                    run_report = run_cpp_code(strip_fences(content))
+                    print(f"{C_RAW}run {auto_runs}:\n{run_report}{C_RST}\n")
 
                     history.append({"role": "assistant", "content": raw})
-
-                    # request run brief:
                     history.append({
                         "role": "user",
-                        "content": f"tool result:\n{run_report}\n\n \
-                        -----\n \
-                        Explain the result briefly (maximum 256 chars)."
+                        "content": f"tool result:\n{run_report}\n"
+                                   "Explain the result briefly (max 256 chars).",
                     })
-                    continue 
+                    continue
 
                 history.append({"role": "assistant", "content": raw})
-                break # ход завершён — ждём пользователя
+                break
 
             print()
 
-    except KeyboardInterrupt: # Ctrl+C
+    except KeyboardInterrupt:
         print(f"\n{C_MDL}model: {C_RST}interrupted, bye")
 
 
