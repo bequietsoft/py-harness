@@ -7,23 +7,18 @@ import requests
 import json
 import time
 
-DIM    = "\033[90m"        # тёмно-серый
-ORANGE = "\033[38;5;208m"  # оранжевый из 256-палитры
-RESET  = "\033[0m"
+C_SYS = "\033[20m"       # св.серый
+C_RAW = "\033[90m"       # т.серый
+C_MDL = "\033[38;5;214m" # оранжевый
+C_USR = "\033[38;5;114m" # салатовый
+C_RST = "\033[0m"        # по умолчанию
 
 MODEL         = "lfm3:1.7b"
 BASE_URL_PORT = "http://localhost:11434"
 MAX_HISTORY   = 20
+MAX_AUTO_RUNS = 2
 
-SCHEMA = {
-    "type": "object",
-    "properties": {
-        "answer":    {"type": "string",  "description": "Explanation for the student"},
-        "code":      {"type": "string",  "description": "C++ code snippet, empty string if none"},
-        "needs_run": {"type": "boolean", "description": "True if the code should be compiled and executed"},
-    },
-    "required": ["answer", "needs_run"],
-}
+TOOLS = ["message", "read", "write", "edit", "execute"]
 
 def parse_args():
     p = argparse.ArgumentParser(prog="py-harness")
@@ -56,7 +51,7 @@ def ensure_model():
 
 def check_capabilities():
     caps = requests.post(f"{BASE_URL_PORT}/api/show", json={"name": MODEL}).json()
-    print(f"{ORANGE}{BASE_URL_PORT}/{MODEL} {DIM}{caps.get('capabilities')}{RESET}\n")
+    print(f"{C_SYS}{BASE_URL_PORT}/{MODEL} {C_SYS}{caps.get('capabilities')}{C_RST}\n")
     return "tools" in caps.get("capabilities", [])
 
 def trim_history(history):
@@ -66,10 +61,11 @@ def trim_history(history):
 
 def make_payload(history):
     return {
-        "model": MODEL,
+        "model":  MODEL,
+        "format": SYSTEM_SCHEMA,
+        "stream": False,
+        "think":  False,
         "messages": trim_history(history),
-        "stream": True,
-        "format": SCHEMA, # structured output
         "options": {
             "temperature": 0.2, 
             "num_ctx": 4096
@@ -117,9 +113,9 @@ class Stats:
         if pr_n and pr_s:
             parts.append(f"prompt: {pr_n} tok за {pr_s:.2f}s = {pr_n / pr_s:.1f} tok/s")
         if parts:
-            print(f"{DIM}{' | '.join(parts)}{RESET}")
+            print(f"{C_RAW}{' | '.join(parts)}{C_RST}")
 
-        print(f"{DIM}context size: {context_size}, wall time: {self.total:.2f}s{RESET}")
+        print(f"{C_RAW}context size: {context_size}, wall time: {self.total:.2f}s{C_RST}")
 
 def stream_chat(history):
     """
@@ -151,15 +147,22 @@ def stream_chat(history):
     return reply, stats
 
 def parse_reply(raw: str) -> dict:
-    """Проверить структуру ответа модели. Возвращает словарь или raises."""
-    reply = json.loads(raw) # невалидный JSON -> ValueError наружу
+    reply = json.loads(raw)
+
     if not isinstance(reply, dict):
         raise ValueError("reply is not an object")
+    
     if not isinstance(reply.get("answer"), str):
         raise ValueError("field 'answer' must be a string")
-    if not isinstance(reply.get("needs_run"), bool):
-        raise ValueError("field 'needs_run' must be boolean")
-    reply.setdefault("code", "")
+    
+    if reply.get("tool") not in TOOLS:
+        raise ValueError(f"unknown tool: {reply.get('tool')!r}")
+    
+    reply["code"] = reply.get("code") or ""
+
+    if reply["tool"] in ("message", "read", "edit"):
+        reply["code"] = "" # инвариант: не write/execute — кода нет
+
     return reply
 
 def run_cpp_code(code: str, timeout_compile: int = 30, timeout_run: int = 10) -> str:
@@ -198,6 +201,41 @@ def run_cpp_code(code: str, timeout_compile: int = 30, timeout_run: int = 10) ->
             report += f"\nstderr:\n{rp.stderr}"
         return report
 
+def test(): {
+
+}
+
+SYSTEM_SCHEMA = {
+    "type": "object",
+    "properties": {
+        "tool": {
+            "type": "string",
+            "enum": TOOLS,
+        },
+        "answer": {
+            "type": "string", 
+            "description": "Brief human-readable response"},
+        
+        "code": {
+            "type": "string", 
+            "description": "Full C++ program; MUST be empty unless tool is write or execute"},
+    },
+    "required": ["answer", "tool", "code"],
+}
+
+# SYSTEM_PROMPT = \
+#     "You are best and fastest code assistent. \
+#     Your response always is one of tools. \
+#     Your tools is only: message, read, write, edit, execute. \
+#     Always answer in the given JSON schema."
+
+SYSTEM_PROMPT = (
+    "You are a fast coding assistant. Reply with exactly one tool call as JSON. "
+    "Tools: message (plain talk, code empty), write (return full C++ program in code), "
+    "execute (run the code in 'code'), read/edit (not implemented — use message). "
+    "Never put plain text in the code field."
+)
+
 
 def main():
     global MODEL
@@ -207,19 +245,15 @@ def main():
     if not ensure_model() or not check_capabilities(): 
         sys.exit(1)
 
-    history = [{
-        "role": "system", 
-        "content": "You are best and fastest coding agent. \
-        Always answer in the given JSON schema."
-    }]
+    history = [{ "role": "system", "content": SYSTEM_PROMPT }]
     auto_runs = 0
 
     try:
         while True:
             try:
-                user_input = input(f"{ORANGE}user:{RESET} ").strip()
+                user_input = input(f"{C_USR}user: ").strip()
             except (KeyboardInterrupt, EOFError):   # Ctrl+C / Ctrl+D
-                print(f"\r{ORANGE}model: {RESET}bye")
+                print(f"\r{C_MDL}model: bye{C_RST}")
                 break
 
             if not user_input or user_input.lower() in ("exit", "quit", "bye"):
@@ -227,31 +261,48 @@ def main():
 
             history.append({"role": "user", "content": user_input})
             auto_runs = 0
+            prev_code = None
+            code = None
 
             while True: # модель → инструмент → модель
-                print(f"{DIM}model(raw): ", end="")
+                
+                print(f"{C_RAW}model(raw): ", end="")
                 try:
                     raw, stats = stream_chat(history)
                     parsed = parse_reply(raw)
                 except (ValueError, KeyError) as e:
-                    print(f"\n{DIM}invalid reply: {e}{RESET}\n")
+                    print(f"\n{C_RAW}invalid reply: {e}{C_RST}\n")
                     history.pop()
                     break
 
                 print()
                 stats.print(len(history))
-                print(f"{ORANGE}model:{RESET} {parsed['answer']}")
-                if parsed["code"]:
-                    print(f"{DIM}code:\n{parsed['code']}{RESET}")
 
-                if parsed["needs_run"] and parsed["code"] and auto_runs < 2:
+                prev_code = code
+                code = parsed["code"]
+                
+                print(f"{C_MDL}model: {parsed['answer']}")
+                if code:
+                    print(f"{C_RAW}code:\n{code}")
+
+                
+                if parsed["tool"] in ("write", "execute") and code \
+                    and code != prev_code and auto_runs < MAX_AUTO_RUNS:
+
                     auto_runs += 1
-                    report = run_cpp_code(parsed["code"])
-                    print(f"{DIM}--- run ---\n{report}--- end ---{RESET}")
+                    run_report = run_cpp_code(code)
+                    print(f"{C_RAW}----- run {auto_runs} -----\n{run_report}----- end -----{C_RST}\n")
+
                     history.append({"role": "assistant", "content": raw})
-                    history.append({"role": "user",
-                                    "content": f"tool result:\n{report}\nExplain the result briefly."})
-                    continue # модель сразу комментирует отчёт
+
+                    # request run brief:
+                    history.append({
+                        "role": "user",
+                        "content": f"tool result:\n{run_report}\n\n \
+                        -----\n \
+                        Explain the result briefly (maximum 256 chars)."
+                    })
+                    continue 
 
                 history.append({"role": "assistant", "content": raw})
                 break # ход завершён — ждём пользователя
@@ -259,7 +310,7 @@ def main():
             print()
 
     except KeyboardInterrupt: # Ctrl+C
-        print(f"\n{ORANGE}model: {RESET}interrupted, bye")
+        print(f"\n{C_MDL}model: {C_RST}interrupted, bye")
 
 
 if __name__ == "__main__":
