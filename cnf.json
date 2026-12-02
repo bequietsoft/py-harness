@@ -1,8 +1,0 @@
-{
-    "endpoint":          "http://localhost:11434",
-    "model":             "lfm3:1.7b",
-    "home":              "",
-    "max_context_pairs": 20,
-    "max_auto_runs":     3,
-    "tools":             ["messaging", "read", "write", "edit", "execute"]
-}

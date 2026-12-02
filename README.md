@@ -51,5 +51,5 @@ fast harness for public
     pip install -r requirements.txt
     
 ## 4. Run
-    python pblc.py [--config cnf.json] goal_text
+    python pblc [--config cnf.json] [goal_text]
 
