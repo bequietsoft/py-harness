@@ -42,7 +42,7 @@ def load_config(path: str):
         setattr(cnf, key, value)
 
 def parse_args():
-    p = argparse.ArgumentParser(prog="py-harness")
+    p = argparse.ArgumentParser(prog="py-pblc")
     p.add_argument("--conf", help="path to config file ")
     # p.add_argument("--model", default=MODEL, help="ollama model name [UNDER CONSTRUCTION]")
     # p.add_argument("--goal", help="session goal for the tutor [UNDER CONSTRUCTION]")
@@ -272,7 +272,7 @@ SYSTEM_PROMPT = (
 )
 
 def init(): 
-    args = parse_args() # py.ph [--config file.json] goal_text
+    args = parse_args()
     if args.conf:
         load_config(args.conf)
     if not ensure_model() or not check_capabilities():

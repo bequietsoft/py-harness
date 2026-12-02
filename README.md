@@ -1,5 +1,6 @@
-# py-harness
-poor iron 'n' rich tokenz
+# py-pblc
+fast harness for public
+```poor iron 'n' rich tokenz```
 
 ## Engineering goals
 - 8 GB VRAM → 100+ tok/s sustained generation
@@ -42,12 +43,13 @@ poor iron 'n' rich tokenz
    The script creates the venv, installs dependencies and starts the harness
 
 3. Or manual setup:
-    git clone git@github.com:bequietsoft/py-harness.git
-    cd py-harness
+    git clone git@github.com:bequietsoft/py-pblc.git
+    cd py-pblc
     
     python -m venv .venv
     source .venv/bin/activate # Linux / macOS / Git Bash: .venv/Scripts/activate on Windows
     pip install -r requirements.txt
     
-    python ph.py
+## 4. Run
+    python pblc.py [--config cnf.json] goal_text
 

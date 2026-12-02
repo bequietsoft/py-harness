@@ -16,4 +16,4 @@ if errorlevel 1 (
     echo install it from https://ollama.com/download and run "ollama serve"
 )
 
-python ph.py %*
+python pblc.py %*
