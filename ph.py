@@ -1,3 +1,5 @@
+__version__ = "0.1.0"
+
 import subprocess
 import tempfile
 import os
@@ -8,6 +10,8 @@ import json
 import time
 import re
 
+from types import SimpleNamespace
+
 C_SYS = "\033[38;5;180m" # песочный
 C_RAW = "\033[90m"       # т.серый
 C_MDL = "\033[38;5;214m" # оранжевый
@@ -16,27 +20,42 @@ C_ERR = "\033[38;5;196m" # красный
 C_RST = "\033[0m"        # по умолчанию
 C_WRN = "\033[38;5;226m" # жёлтый
 
-MODEL         = "lfm3:1.7b"
-ENDPOINT      = "http://localhost:11434"
-MAX_HISTORY   = 20
-MAX_AUTO_RUNS = 2
+cnf = SimpleNamespace(
+    endpoint = "http://localhost:11434",
+    model = "lfm3:1.7b",
+    max_context_pairs = 20,
+    max_auto_runs = 3,
+    tools = ["message", "read", "write", "edit", "execute"],
+    context = [],
+    
+    temperature = 0.2,
+    num_ctx = 4096
+)
 
+def load_config(path: str):
+    with open(path, encoding="utf-8") as f:
+        user = json.load(f)
+    for key, value in user.items():
+        if not hasattr(cnf, key):
+            print(f"warning: unknown config key {key!r} ignored")
+            continue
+        setattr(cnf, key, value)
 
 def parse_args():
     p = argparse.ArgumentParser(prog="py-harness")
-    p.add_argument("--model", default=MODEL, help="ollama model name")
-    p.add_argument("--conf", help="path to config file [UNDER CONSTRUCTION]")
-    p.add_argument("--goal", help="session goal for the tutor [UNDER CONSTRUCTION]")
+    p.add_argument("--conf", help="path to config file ")
+    # p.add_argument("--model", default=MODEL, help="ollama model name [UNDER CONSTRUCTION]")
+    # p.add_argument("--goal", help="session goal for the tutor [UNDER CONSTRUCTION]")
     return p.parse_args()
 
 def ensure_model():
     try:
-        r = requests.get(f"{ENDPOINT}/api/tags", timeout=5)
-        r.raise_for_status()
-        installed = [m["name"] for m in r.json()["models"]]
-        if MODEL not in installed:
-            print(f"model {MODEL} not found, downloading...")
-            with requests.post(f"{ENDPOINT}/api/pull", json={"name": MODEL}, stream=True) as pull:
+        res = requests.get(f"{cnf.endpoint}/api/tags", timeout=5)
+        res.raise_for_status()
+        installed_models = [m["name"] for m in res.json()["models"]]
+        if cnf.model not in installed_models:
+            print(f"model {cnf.model} not found, downloading...")
+            with requests.post(f"{cnf}/api/pull", json={"name": cnf.model}, stream=True) as pull:
                 for line in pull.iter_lines():
                     if not line:
                         continue
@@ -46,33 +65,32 @@ def ensure_model():
                     if data.get("done"):
                         break
     except requests.ConnectionError:
-        print("ERROR: ollama is not reachable at http://localhost:11434")
-        print("install it from https://ollama.com/download and run 'ollama serve'")
+        print("ERROR: ollama is not reachable at {cnf.endpoint}")
         return False
     return True
 
 def check_capabilities():
-    caps = requests.post(f"{ENDPOINT}/api/show", json={"name": MODEL}).json()
-    print(f"{C_SYS}ep: {ENDPOINT}")
-    print(f"model: {MODEL}")
-    print(f"caps: {caps.get('capabilities')}{C_RST}\n")
+    caps = requests.post(f"{cnf.endpoint}/api/show", json={"name": cnf.model}).json()
+    print(f"{C_SYS}endpoint: {cnf.endpoint}")
+    print(f"{C_SYS}model:    {cnf.model}")
+    print(f"{C_SYS}caps:     {caps.get('capabilities')}{C_RST}\n")
     return "tools" in caps.get("capabilities", [])
 
-def trim_history(history):
-    if len(history) <= MAX_HISTORY:
-        return history
-    return [history[0]] + history[-(MAX_HISTORY - 1):]
+def trim_context(context):
+    if len(context) <= cnf.max_context_pairs:
+        return context
+    return [context[0]] + context[-(cnf.max_context_pairs - 1):]
 
-def make_payload(history):
+def make_payload(context):
     return {
-        "model":  MODEL,
+        "model":  cnf.model,
         "format": SYSTEM_SCHEMA,
         "stream": True,
         "think":  False,
-        "messages": trim_history(history),
+        "messages": trim_context(context),
         "options": {
-            "temperature": 0.2, 
-            "num_ctx": 4096
+            "temperature": cnf.temperature, 
+            "num_ctx": cnf.num_ctx
         },
     }
 
@@ -131,7 +149,7 @@ def stream_chat(history):
     stats = Stats()
     reply = ""
     with requests.post(
-        f"{ENDPOINT}/api/chat", 
+        f"{cnf.endpoint}/api/chat", 
         json = make_payload(history),
         stream = True, timeout = 120) as r:
 
@@ -157,7 +175,7 @@ def parse_reply(raw: str) -> dict:
     if not isinstance(reply, dict):
         raise ValueError("reply is not an object")
 
-    if reply.get("tool") not in TOOLS:
+    if reply.get("tool") not in cnf.tools:
         raise ValueError(f"unknown tool: {reply.get('tool')!r}")
     
     if not isinstance(reply.get("answer"), str):
@@ -211,15 +229,14 @@ def strip_fences(text: str) -> str:
         r"^\s*```[a-z]*\n?|```\s*$", "", text, flags=re.MULTILINE
     ).strip()
 
-TOOLS = ["message", "read", "write", "edit", "execute"]
-
 SYSTEM_SCHEMA = {
     "type": "object",
+
     "properties": {
 
         "tool": {
             "type": "string",
-            "enum": TOOLS,
+            "enum": cnf.tools,
         },
 
         "target": {
@@ -243,7 +260,7 @@ SYSTEM_SCHEMA = {
 }
 
 SYSTEM_PROMPT = (
-    "You are a fast coding assistant. "
+    "You are a fastest and perfect accurate coding assistant. "
     "Reply with exactly one tool call as JSON. "
     "Tools: "
     "message (plain talk, 'content' field is empty), "
@@ -251,20 +268,20 @@ SYSTEM_PROMPT = (
     "execute (run the code in 'target' field), "
     "read (not implemented — use message), "
     "edit (not implemented — use message). "
-    "Never put plain text or markdown fences in the 'content' field."
+    # "Never put plain text or markdown fences in the 'content' field."
 )
 
-
-def main():
-    global MODEL
-    args = parse_args()
-    MODEL = args.model
-
-    if not ensure_model() or not check_capabilities(): 
+def init(): 
+    args = parse_args() # py.ph [--config file.json] goal_text
+    if args.conf:
+        load_config(args.conf)
+    if not ensure_model() or not check_capabilities():
         sys.exit(1)
 
-    history = [{ "role": "system", "content": SYSTEM_PROMPT }]
-    auto_runs = 0
+def main():
+    init()
+    
+    cnf.context = [{ "role": "system", "content": SYSTEM_PROMPT }]
 
     try:
         while True:
@@ -277,7 +294,8 @@ def main():
             if not user_input or user_input.lower() in ("exit", "quit", "bye"):
                 break
 
-            history.append({"role": "user", "content": user_input})
+            cnf.context.append({"role": "user", "content": user_input})
+
             auto_runs = 0
             prev_code = None
 
@@ -285,13 +303,13 @@ def main():
             while True:  
                 print(f"{C_RAW}raw: ", end="")
                 try:
-                    raw, stats = stream_chat(history)
+                    raw, stats = stream_chat(cnf.context)
                     parsed = parse_reply(raw)
                 except (ValueError, KeyError) as e:
                     print(f"\n{C_ERR}invalid reply: {e}{C_RST}\n")
                     break
 
-                stats.print(len(history))
+                stats.print(len(cnf.context))
                 content = parsed["content"]
 
                 print(f"{C_MDL}model: {C_RST}{parsed['answer']}")
@@ -299,21 +317,22 @@ def main():
                     print(f"{C_RAW}content:\n{content}{C_RST}")
 
                 if parsed["tool"] in ("write", "execute") and content \
-                        and content != prev_code and auto_runs < MAX_AUTO_RUNS:
+                        and content != prev_code and auto_runs <= cnf.max_auto_runs:
                     auto_runs += 1
                     prev_code = content
                     run_report = run_cpp_code(strip_fences(content))
                     print(f"{C_RAW}run {auto_runs}:\n{run_report}{C_RST}\n")
 
-                    history.append({"role": "assistant", "content": raw})
-                    history.append({
+                    cnf.context.append({"role": "assistant", "content": raw})
+                    cnf.context.append({
                         "role": "user",
                         "content": f"tool result:\n{run_report}\n"
                                    "Explain the result briefly (max 256 chars).",
                     })
                     continue
 
-                history.append({"role": "assistant", "content": raw})
+                
+                cnf.context.append({"role": "assistant", "content": raw})
                 break
 
             print()

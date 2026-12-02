@@ -3,24 +3,27 @@ poor iron 'n' rich tokenz
 
 ## Engineering goals
 - 8 GB VRAM → 100+ tok/s sustained generation
-- Stay free 50% of RAM and CPU while running
-- Get commercial-grade code quality from small model
+- Keep 50% of RAM and CPU free while running
+- Deliver commercial-grade code quality from a small model
 - Free models only - no subscriptions, no API bills
 - No hype, just honest engineering
 
 ## Project goals
 - Open-source
 - Cross-platform
-- Easily configurable
-- Well-documented
-- Self-optimizing
-- Measurability
-- User security
 - Lightweight
+- Fast
+- Easily configurable
+- Self-optimizing
+- Measurable
+- Predictable
+- User security
+- Well-documented
+- Awesome
 
 ## Requirements
 - **Python 3.10+** — any OS: Windows, Linux, macOS
-- **[Ollama](https://ollama.com/download)** — running locally on port 11434
+- **[Ollama](https://ollama.com/download)** — run locally on port 11434 or anyone you prefer
 - **GPU with 8 GB VRAM** — the engineering target; CPU-only also works, just slower
 - **~2 GB free disk space** for the 1.7B model
 - **Dependencies**: `pip install -r requirements.txt`
