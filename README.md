@@ -1,6 +1,5 @@
 # py-pblc
-fast harness for public
-```poor iron 'n' rich tokenz```
+poor iron 'n' rich tokenz
 
 ## Engineering goals
 - 8 GB VRAM → 100+ tok/s sustained generation
@@ -33,11 +32,11 @@ fast harness for public
 1. Install [Ollama](https://ollama.com/download)
 2. Run the init script for your platform:
 
-    # Linux / macOS / Git Bash
+    **Linux / macOS / Git Bash**
     chmod +x init.sh
     ./init.sh
 
-    # Windows (cmd / PowerShell)
+    **Windows** (cmd / PowerShell)
     init.bat
 
    The script creates the venv, installs dependencies and starts the harness
@@ -51,5 +50,7 @@ fast harness for public
     pip install -r requirements.txt
     
 ## 4. Run
-    python pblc [--config cnf.json] [goal_text]
+    python pblc [--config cfg.json]
+
+
 
