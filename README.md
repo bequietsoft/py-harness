@@ -1,3 +1,12 @@
+# description
+Project "Developer Assistant" (py-harness), Python developer.
+A local AI assistant with morph architecture:
+- harness: task backlog planner with goals-based checks;
+- tools: strict contracts and call validation;
+- the model handles the "creative" work — code and tool selection;
+- project knowledge base: every step leaves a trace, the model receives condensed summaries instead of raw history;
+- goal: stable 100+ tok/s generation on 8 GB VRAM, on a minimal context, fully local; fewer re-prompts on similar tasks. MVP implemented, features in development: github.https://github.com/bequietsoft/py-harness
+
 # py-harness
 poor iron 'n' rich tokenz
 
