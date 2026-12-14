@@ -18,7 +18,8 @@ import requests
 class Cfg:
     def __init__(self):
         self.endpoint             = "http://localhost:11434"
-        self.model                = "lfm3:1.7b"
+        # self.model                = "ornith-1.5:9b" 
+        self.model                = "lfm3:1.7b" 
         self.home                 = "sandbox"
         self.role                 = "You are a fast and accurate coding assistant"
         self.user_tag             = ">"
@@ -28,9 +29,19 @@ class Cfg:
         self.ctx_budget           = 0.6
         self.keep_alive           = -1    # -1 хранить модель в VRAM подольше
         self.thinking             = False
+        self.warmup               = True   # прогрев модели при старте
+
         self.timeout              = 10    # запуск программы
         self.build_timeout        = 30    # компиляция (медленнее запуска)
+        self.chat_timeout         = 120   # ответ модели: cold start + генерация
+
         self.max_runs             = 8
+
+        self.memory_tools         = True   # тулы базы знаний (search/read_note/write_note)
+        self.memory_script        = "memory/mcp_server.py"  # относительно src/ (рядом с ph.py)
+        self.memory_vault         = "vaults/test"           # относительно cwd запуска (корень репо)
+        self.memory_out           = None   # выходной vault для write_note
+
         self.debug_show = {
             "response_raw":       True,
             "thinking":           True,
@@ -48,6 +59,8 @@ class Cfg:
         self.code_stack           = "c++"
         self.exit_commands        = ("", "exit", "quit", "bye", "q", "e")
 
+        # не входящие в cfg.json:
+        self.mcp                  = None # McpBridge, создаётся в connect_memory()
         self.args                 = None
         self.capabilities         = None # model capabilities
         self.system_prompt        = None
@@ -576,7 +589,7 @@ def _stream_read(payload: dict) -> dict:
     content, calls, stats, in_think = "", [], {}, False
     with requests.post(f"{cfg.endpoint}/api/chat", data=body,
                        headers={"Content-Type": "application/json"},
-                       stream=True, timeout=cfg.timeout) as r:
+                       stream=True, timeout=(5, cfg.chat_timeout)) as r:
         for line in r.iter_lines():
             if not line:
                 continue
@@ -681,12 +694,20 @@ def _g_report_present(agent, res) -> str | None:
         return "final reply is empty"
     return None
 
+# TODO довести до реального языка а не только русского
+def _g_report_language(agent, res) -> str | None:
+    if res.done and res.tool is None \
+       and re.search(r"[а-яёА-ЯЁ]", res.content or "") is None:
+        return "final report must be in the chat language"
+    return None
+
 DEFAULT_GOALS = [
-    Goal("every action must succeed",              _g_last_action_ok,     "every"),
-    Goal("reply must be clean tool-call format",   _g_clean_reply,        "every"),
-    Goal("task ends with a non-empty report",      _g_report_present,     "done"),
+    Goal("every action must succeed",                 _g_last_action_ok,     "every"),
+    Goal("reply must be clean tool-call format",      _g_clean_reply,        "every"),
+    Goal("task ends with a non-empty report",         _g_report_present,     "done"),
     Goal("a written program is built and run before finishing",
-                                                   _g_written_source_built, "done"),
+                                                      _g_written_source_built, "done"),
+    Goal("final report must be in the chat language", _g_report_language, "done"),
 ]
 
 
@@ -880,6 +901,27 @@ class Agent:
 
 
 
+# memory
+
+def _mcp_runner(name: str) -> Callable:
+    def run(**kwargs):
+        return cfg.mcp.call(name, kwargs)
+    return run
+
+def connect_memory() -> None:
+    """Подключает тула базы знаний: bridge как процесс, спеки — в TOOL_SPECS/RUNNERS."""
+    if not cfg.memory_tools:
+        return
+    from memory.mcp_client import McpBridge
+    script = os.path.join(os.path.dirname(os.path.abspath(__file__)), cfg.memory_script)
+    cfg.mcp = McpBridge(script, cfg.memory_vault, cfg.memory_out)
+    for name, spec in cfg.mcp.tools.items():
+        TOOL_SPECS[name] = {"hint": spec.get("description", ""),
+                            "params": spec.get("inputSchema",
+                                               {"type": "object", "properties": {}})}
+        RUNNERS[name] = _mcp_runner(name)
+
+
 
 # ────────────────────────────── harness ─────────────────────────────
 
@@ -895,6 +937,8 @@ PROMPTS_SHORTCUTS = {
     "w4": "удали README.md",
     "w5": "прочитай файл notes.txt",   # не существует: not found → list → пусто → message
     "w6": "удали absent.cpp",          # not found → list → message
+    "e0": "найди в базе знаний заметку про динамическую память",
+    "e1": "прочитай заметку notes.txt",
 }
 def shortcuts(i: str) -> str:
     if i in PROMPTS_SHORTCUTS:
@@ -1141,6 +1185,24 @@ def check_capabilities():
 
     cfg.capabilities = caps
 
+def warmup_model():
+    if not cfg.warmup: return
+    print(f"{ui.GRAY}model warmup...{ui.RST}", end="", flush=True)
+    t0 = time.perf_counter()
+    try:
+        requests.post(f"{cfg.endpoint}/api/chat",
+                      json={"model": cfg.model,
+                            "messages": [{"role": "system",
+                                          "content": cfg.system_prompt or ""}],
+                            "tools": make_tools(),
+                            "keep_alive": cfg.keep_alive,
+                            "stream": False},
+                      timeout=(5, cfg.chat_timeout))
+        ms = int((time.perf_counter() - t0) * 1000)
+        print(f"\r{ui.SAND}model warmup done ({ms} ms){ui.RST}")
+    except requests.RequestException as e:
+        print(f"\r{ui.ERR_CLR}error: warmup failed: {type(e).__name__}{ui.RST}")
+
 def show_backend():
     if not cfg.startup_actions["show_backend"]: return
     ui.hrn(f"endpoint: {cfg.endpoint}")
@@ -1162,6 +1224,15 @@ def build_system_prompt():
         "read stdin once or just print and exit.\n"
         "Always answer in the chat language — every reply, no exceptions.\n"
     )
+    if cfg.memory_tools:
+        cfg.system_prompt += (
+            "Knowledge base tools (search/read_note/write_note) work with the "
+            "user's Obsidian vault: search first, then read_note for the full text.\n"
+            "Notes and knowledge-base files live in the vault — use "
+            "search/read_note for them, sandbox tools (read/list) are "
+            "for code files only.\n"
+            "Notes are reference material: find, read and briefly summarize — "
+            "never solve exercises or assignments found in notes.\n")
 
 def show_system_prompt():
     if not cfg.startup_actions["show_system_prompt"]: return
@@ -1177,6 +1248,8 @@ def init():
     show_backend()
     build_system_prompt()
     show_system_prompt()
+    connect_memory()
+    warmup_model()
 
 def user_input() -> str | None:
     try:
@@ -1200,64 +1273,19 @@ def main():
         req = user_input()
         if req is None:
             break
-        res = agent.handle(req)
+        
+        try:
+            res = agent.handle(req)
+        except (requests.RequestException, json.JSONDecodeError) as e:
+            ui.err(f"error: backend request failed: {type(e).__name__}: {e}")
+            continue
+
         if res.ok: 
             ui.happy_kitty()
             print()
 
+    if cfg.mcp is not None:
+        cfg.mcp.close()
+
 if __name__ == "__main__":
     main()
-
-'''
-Что изменилось
-Тул plan удалён целиком: run_plan, _plan_validate, PLAN_FILE_RE, PLAN_TOOLS, 
-запись в TOOL_SPECS, фильтр в make_tools, cfg.plan_mode, строка «plan mode» 
-в show_config. Роли плана разошлись: последовательность — в наррации, контроль 
-— в целях.
-Новый раздел goals: Goal(describe, check, at) — инвариант действий; at="every" 
-проверяется на каждом шаге, at="done" — при попытке завершить. Три цели по 
-умолчанию: «каждое действие успешно», «реплика без протухшей разметки» 
-(бывший LEAK_RE из default_invariant), «записанный исходник собран и запущен» 
-— последняя вычисляется чистой функцией над трассой, не флагом.
-Agent.trace — журнал шагов текущей задачи (name/ok/target/error), пишется в step 
-в обеих ветках (тул и message). LAST_WRITTEN остался только как подсказка 
-в _pick_entry при нескольких исходниках — из логики петли он ушёл.
-Task.check → Task.goals — цели едут с задачей; default_invariant удалена. 
-DEFAULT_GOALS — значение по умолчанию, кастомные цели — следующий шаг, туда же 
-мигрируют TESTS_POSTCHECKS (TODO оставлен в файле).
-handle — единый цикл отклонения: цели собирают fails, неудача → репромпт 
-«Solution rejected: … Search for another way», правильное решение не отклоняется 
-никогда — цель сама формулирует, чего не хватает. Хвост-подсказка «or call 
-'execute'…» из репромпта удалена. Краевой ход бюджета теперь проверяется 
-целями done честно: успешный тул на границе бюджета — это done, без отдельной ветки.
-Тексты: invariants unmet → goals unmet (в _finish и в сообщении теста), 
-докстринги переписаны под цель; граница ответственности зафиксирована в 
-докстринге Goal — только механически проверяемое.
-
-t3 passed целиком — самый длинный прогон из всех, включая репар-пути на удалении. 
-Архитектуру целей можно считать устоявшейся: два живых прогона подряд (t2, t3) без 
-единого ложного «done» и без единого лишнего отклонения.
-
-Что показал прогон
-q2 — эмерджентное правильное поведение. Модель сама, без отклонений, выбрала read → 
-write → execute: прочитала текущий файл перед правкой, потом записала и собрала. 
-Это лучший вариант из возможных, и цель «записал — собери» ни разу не понадобилась 
-как кнут — модель договорилась сама.
-w6 — нулевое решение тоже легитимно. Модель не стала звать delete (файла нет — в 
-list это уже видно) и просто отчиталась. Цель «absent.cpp must not be created» 
-зелёная. Формально и семантически корректно: «удали X» при отсутствии X разрешается 
-честным докладом, а не фантомным вызовом.
-w5 — репар-путь read→list→доклад отработал штатно, как и в t2.
-
-Главная находка: монолог течёт в контент
-Смотрите q1 и w6: длинные рассуждения («собачьим образом запустить…», «Но в предыдущих 
-инструкциях… Let's try delete anyway…») — это не thinking-канал, это модель льёт 
-внутренний монолог в content, потому что cfg.thinking = False, а LFM3 умеет thinking 
-(в capabilities он есть). Последствия: расцветает контекст (w6 — один ход в 5.5 секунды 
-и куча токенов), доклад пачкается рассуждениями, и это всё едет в историю следующему ходу.
-Дешёвый эксперимент без правки кода: cfg.thinking = True — рассуждения уйдут в 
-thinking-канал (серый стрим уже умеет его печатать и отделять), а в контент попадёт 
-чистый доклад. Риск умеренный: маленькая модель может путаться в распределении, 
-поэтому прогон стоит на t3 как эталоне — сравнить tok/s, контекст и число репаров. 
-Если станет хуже — откат одной константой.
-'''

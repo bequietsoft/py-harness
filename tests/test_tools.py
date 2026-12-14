@@ -5,11 +5,11 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
-import main
+import src.ph as ph
 
 def fresh_sandbox():
-    shutil.rmtree(main.cfg.home, ignore_errors=True)
-    os.makedirs(main.cfg.home)
+    shutil.rmtree(ph.cfg.home, ignore_errors=True)
+    os.makedirs(ph.cfg.home)
 
 def _resp(content="", calls=()):
     return {"content": content,
@@ -21,51 +21,51 @@ def _resp(content="", calls=()):
 
 def test_write_read_roundtrip():
     fresh_sandbox()
-    r = main.run_write("a.txt", "hello")
+    r = ph.run_write("a.txt", "hello")
     assert r.startswith("saved"), r
-    r = main.run_read("a.txt")
+    r = ph.run_read("a.txt")
     assert "hello" in r, r
 
 def test_identical_write_rejected():
     fresh_sandbox()
-    main.run_write("a.txt", "hello")
-    r = main.run_write("a.txt", "hello")
+    ph.run_write("a.txt", "hello")
+    r = ph.run_write("a.txt", "hello")
     assert r.startswith("error:"), r
     assert "identical" in r, r
 
 def test_escape_sandbox_rejected():
     fresh_sandbox()
-    r = main.run_write("../evil.txt", "x")
+    r = ph.run_write("../evil.txt", "x")
     assert r.startswith("error:"), r
-    r = main.run_read("../../etc/passwd")
+    r = ph.run_read("../../etc/passwd")
     assert r.startswith("error:"), r
     assert not os.path.exists("evil.txt"), "файл записался снаружи песочницы"
 
 def test_absolute_path_behavior():      # документирует решение №5
     fresh_sandbox()
-    main.run_write("/sub/x.txt", "v")
-    r = main.run_read("sub/x.txt")
+    ph.run_write("/sub/x.txt", "v")
+    r = ph.run_read("sub/x.txt")
     assert r.startswith("file"), r      # абсолютный путь тихо внутрь песочницы
 
 def test_list_hides_artifacts():
     fresh_sandbox()
-    main.run_write("main.cpp", "int main(){}")
-    open(main._sbx_path("main.exe"), "wb").close()
-    r = main.run_list("")
+    ph.run_write("main.cpp", "int main(){}")
+    open(ph._sbx_path("main.exe"), "wb").close()
+    r = ph.run_list("")
     assert "main.cpp" in r, r
     assert "main.exe" not in r, r
 
 def test_execute_source_semantics():
     fresh_sandbox()
-    r = main.run_execute(source="a.cpp")
+    r = ph.run_execute(source="a.cpp")
     assert r.startswith("error:") and "not found" in r, r   # файла нет
-    main.run_write("a.cpp", "int main(){}")
-    main.run_write("b.cpp", "int main(){}")
-    r = main.run_execute(source="a.cpp")
+    ph.run_write("a.cpp", "int main(){}")
+    ph.run_write("b.cpp", "int main(){}")
+    r = ph.run_execute(source="a.cpp")
     assert "build ok" in r, r          # два исходника — не помеха: путь явный
-    r = main.run_execute(source="missing.cpp")
+    r = ph.run_execute(source="missing.cpp")
     assert r.startswith("error:") and "not found" in r, r
-    r = main.run_execute(source="a.txt")
+    r = ph.run_execute(source="a.txt")
     assert r.startswith("error:") and "cannot execute" in r, r
 
 
@@ -74,20 +74,20 @@ def test_execute_source_semantics():
 def test_goals_loop_mock():
     """write → execute → финальный доклад. Трейс фиксирует шаги,
     каждый tool_call закрыт tool-сообщением."""
-    main.clear_sandbox()
+    ph.clear_sandbox()
     seq = [
         _resp(calls=[("write", {"target": "helloworld.cpp",
                                 "content": "int main(){}"})]),
         _resp(calls=[("execute", {"source": "helloworld.cpp"})]),
         _resp(content="Готово."),
     ]
-    agent = main.Agent(chat=lambda msgs, tools: seq.pop(0))
+    agent = ph.Agent(chat=lambda msgs, tools: seq.pop(0))
     res = agent.handle("make helloworld.cpp and run")
 
     assert res.done and res.tool is None, res
     assert res.calls == ["write", "execute"], res.calls
-    assert main._sbx_has("helloworld.cpp")
-    assert main._sbx_exe_fresh("helloworld.cpp"), "не собран"
+    assert ph._sbx_has("helloworld.cpp")
+    assert ph._sbx_exe_fresh("helloworld.cpp"), "не собран"
     assert [e["name"] for e in agent.trace] == ["write", "execute", "message"]
     assert all(e["ok"] for e in agent.trace), agent.trace
     tool_msgs = [m for m in agent.context if m["role"] == "tool"]
@@ -97,7 +97,7 @@ def test_goals_loop_mock():
 def test_goal_written_not_built():
     """Цель 'записал — собери': доклад после write отклоняется,
     после execute задача закрывается."""
-    main.clear_sandbox()
+    ph.clear_sandbox()
     seq = [
         _resp(calls=[("write", {"target": "helloworld.cpp",
                                 "content": "int main(){}"})]),
@@ -105,38 +105,38 @@ def test_goal_written_not_built():
         _resp(calls=[("execute", {"source": "helloworld.cpp"})]),
         _resp(content="Готово."),
     ]
-    agent = main.Agent(chat=lambda msgs, tools: seq.pop(0), max_runs=4)
+    agent = ph.Agent(chat=lambda msgs, tools: seq.pop(0), max_runs=4)
     res = agent.handle("make helloworld.cpp and run")
 
     assert res.ok, res
-    assert main._sbx_exe_fresh("helloworld.cpp"), "execute не выполнен"
+    assert ph._sbx_exe_fresh("helloworld.cpp"), "execute не выполнен"
     joined = " ".join((m.get("content") or "") for m in agent.context)
     assert "not built and run" in joined, joined          # отклонение дошло до модели
 
 def test_edge_success_tool_at_budget():
     """Краевой ход: успешный execute на границе бюджета закрывает задачу
     без финального доклада — цели 'done' проверены честно."""
-    main.clear_sandbox()
+    ph.clear_sandbox()
     seq = [
         _resp(calls=[("write", {"target": "helloworld.cpp",
                                 "content": "int main(){}"})]),
         _resp(calls=[("execute", {"source": "helloworld.cpp"})]),
     ]
-    agent = main.Agent(chat=lambda msgs, tools: seq.pop(0), max_runs=2)
+    agent = ph.Agent(chat=lambda msgs, tools: seq.pop(0), max_runs=2)
     res = agent.handle("make helloworld.cpp and run", budget=2)
 
     assert res.ok, res
     assert res.calls == ["write", "execute"], res.calls
-    assert main._sbx_exe_fresh("helloworld.cpp"), "не собран"
+    assert ph._sbx_exe_fresh("helloworld.cpp"), "не собран"
 
 def test_give_up_loop_mock():
     """Действие проваливается весь бюджет: ok=False, ровно budget+1 опросов."""
-    main.clear_sandbox()
+    ph.clear_sandbox()
     counter = {"n": 0}
     def chat(msgs, tools):
         counter["n"] += 1
         return _resp(calls=[("read", {"target": "nope.txt"})])
-    agent = main.Agent(chat=chat, max_runs=3)
+    agent = ph.Agent(chat=chat, max_runs=3)
     res = agent.handle("read nope.txt")
 
     assert res is not None and not res.ok, res
@@ -147,13 +147,13 @@ def test_give_up_loop_mock():
 
 def test_malformed_tool_call_retry():
     """Протухший синтаксис = невыполненная цель 'reply must be clean': отбой по бюджету."""
-    main.clear_sandbox()
+    ph.clear_sandbox()
     counter = {"n": 0}
     def chat(msgs, tools):
         counter["n"] += 1
         return {"content": "<function=write><parameter=target>x.cpp</parameter>",
                 "calls": [], "stats": {}}
-    agent = main.Agent(chat=chat, max_runs=3)
+    agent = ph.Agent(chat=chat, max_runs=3)
     res = agent.handle("write x.cpp")
 
     assert res is not None and not res.ok, res
@@ -163,7 +163,7 @@ def test_malformed_tool_call_retry():
 
 def test_malformed_then_recover():
     """Один протухший вызов → модель переделывает → доводится до execute → done."""
-    main.clear_sandbox()
+    ph.clear_sandbox()
     _malformed = {"content": "<function=write><parameter=target>x.cpp</parameter>",
                   "calls": [], "stats": {}}
     seq = [
@@ -173,16 +173,16 @@ def test_malformed_then_recover():
         _resp(calls=[("execute", {"source": "x.cpp"})]),
         _resp(content="Готово."),
     ]
-    agent = main.Agent(chat=lambda msgs, tools: seq.pop(0), max_runs=5)
+    agent = ph.Agent(chat=lambda msgs, tools: seq.pop(0), max_runs=5)
     res = agent.handle("write x.cpp")
 
     assert res.done, res
     assert res.calls == ["write", "execute"], res.calls
-    assert main._sbx_exe_fresh("x.cpp")
+    assert ph._sbx_exe_fresh("x.cpp")
 
 def test_trace_resets_per_task():
     """Трейс каждой задачи чист: долги прошлой задачи не переносятся."""
-    main.clear_sandbox()
+    ph.clear_sandbox()
     seq = [
         _resp(content="Привет!"),                         # q0: чистый доклад
         _resp(calls=[("write", {"target": "helloworld.cpp",
@@ -190,7 +190,7 @@ def test_trace_resets_per_task():
         _resp(calls=[("execute", {"source": "helloworld.cpp"})]),
         _resp(content="Готово."),
     ]
-    agent = main.Agent(chat=lambda msgs, tools: seq.pop(0))
+    agent = ph.Agent(chat=lambda msgs, tools: seq.pop(0))
     agent.handle("hi")
     res = agent.handle("make helloworld.cpp and run")
 
@@ -200,9 +200,9 @@ def test_trace_resets_per_task():
 def test_custom_goals_in_task():
     """Кастомная цель едёт с задачей: решение без чтения отклоняется,
     модель ищет новое — читает — задача закрывается."""
-    main.clear_sandbox()
-    main.run_write("x.cpp", "// seeded")             # файл уже есть
-    must_read = main.Goal(
+    ph.clear_sandbox()
+    ph.run_write("x.cpp", "// seeded")             # файл уже есть
+    must_read = ph.Goal(
         "the file must be read before finishing",
         check=lambda a, r: None if any(
             e["name"] == "read" and e["ok"] for e in a.trace)
@@ -215,8 +215,8 @@ def test_custom_goals_in_task():
         _resp(calls=[("read", {"target": "x.cpp"})]),
         _resp(content="Прочитал."),
     ]
-    agent = main.Agent(chat=lambda msgs, tools: seq.pop(0), max_runs=4)
-    res = agent.handle(main.Task("read x.cpp", goals=[must_read]))
+    agent = ph.Agent(chat=lambda msgs, tools: seq.pop(0), max_runs=4)
+    res = agent.handle(ph.Task("read x.cpp", goals=[must_read]))
 
     assert res.ok, res
     assert res.calls == ["write", "read"], res.calls
@@ -226,12 +226,12 @@ def test_custom_goals_in_task():
 def test_empty_reply_rejected():
     """Пустой доклад = невыполненная цель 'non-empty report':
     отклонение, репромпт, закрытие на содержательном ответе."""
-    main.clear_sandbox()
+    ph.clear_sandbox()
     seq = [
         _resp(content=""),                 # пустой доклад — отклонение
         _resp(content="Файл пуст."),
     ]
-    agent = main.Agent(chat=lambda msgs, tools: seq.pop(0), max_runs=3)
+    agent = ph.Agent(chat=lambda msgs, tools: seq.pop(0), max_runs=3)
     res = agent.handle("list")
 
     assert res.ok, res
@@ -255,13 +255,13 @@ def _hist(n_tasks: int) -> list:
 def test_trim_off_when_under_budget():
     """Факт в бюджете — контекст не трогается вовсе."""
     hist = _hist(3)
-    assert main.trim(hist, 100) == hist
+    assert ph.trim(hist, 100) == hist
 
 def test_trim_by_fact_drops_old_keeps_tail():
     """Перелив факта: свежий хвост пропорционально сохранён, пары целы,
     головы-tool без вызова не остаётся."""
     hist = _hist(20)                        # 61 сообщение
-    out = main.trim(hist, real_used=8000)   # бюджет 2457 → keep ≈ 18
+    out = ph.trim(hist, real_used=8000)   # бюджет 2457 → keep ≈ 18
     assert out[0]["role"] == "system", out[0]
     assert 2 < len(out) < len(hist), len(out)
     assert out[-1] == hist[-1], out[-1]     # свежий хвост цел
