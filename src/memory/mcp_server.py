@@ -7,6 +7,7 @@ from fastmcp import FastMCP, Client
 from vault_index import VaultIndex
 
 MAX_NOTE_CHARS = 1024  # символов в отчёте read_note
+LAST_HITS: dict[str, str] = {}   # "1" -> путь заметки из последнего search
 
 mcp = FastMCP("obsidian-kb")
 INDEX: VaultIndex
@@ -15,12 +16,17 @@ OUT_DIR = None  # выходное хранилище для write_note
 
 @mcp.tool
 def search(query: str, top_k: int = 8) -> str:
-    """Поиск по базе знаний. Возвращает пути, скор и первые строки заметок."""
+    """Поиск по базе знаний. Возвращает пронумерованные находки:
+    [N] имя заметки (score=...). Дальше читайте заметку read_note(N)."""
     hits = INDEX.search(query, top_k)
     if not hits:
-        return "Ничего не найдено."
-    return "\n".join(f"{h['path']} (score={h['score']:.0f})\n  {h['snippet']}"
-                     for h in hits)
+        LAST_HITS.clear()
+        return "error: nothing found"
+    LAST_HITS.clear()
+    for i, h in enumerate(hits, 1):
+        LAST_HITS[str(i)] = h["path"]
+    return "\n".join(f"[{i}] {h['path']} (score={h['score']:.1f})"
+                     for i, h in enumerate(hits, 1))
 
 # read_note helper
 HEAD_RE = re.compile(r"^(#{1,6})\s+(.*)$")
@@ -59,14 +65,17 @@ def note_outline(text: str) -> str:
     return "\n".join(lines)
 
 
-
 @mcp.tool
 def read_note(path: str) -> str:
-    """Полный текст заметки по относительному пути из search()."""
-    note = INDEX.notes.get(path)
+    """Текст заметки по номеру из последнего search(), например path="1".
+    Допустимы номер, точное имя файла или точный путь."""
+    key = path.strip().strip('"')
+    if key in LAST_HITS:
+        path = LAST_HITS[key]
+    note = INDEX.notes.get(path) or INDEX.find_note(path)   # только точные совпадения
     if not note:
-        return f"Заметка не найдена: {path}"
-
+        return (f"error: note '{path}' not found — "
+                "call search and use the number in brackets")
     text = "\n".join(note.lines)
     if len(text) > MAX_NOTE_CHARS:
         tail = text[MAX_NOTE_CHARS:]
@@ -85,7 +94,7 @@ def write_note(title: str, body: str, source: str = "", tags: str = "") -> str:
     slug = re.sub(r"[^\w-]+", "-", title.strip().lower()).strip("-")
     path = OUT_DIR / f"{slug}.md"
     if path.exists():
-        return f"Отказ: {path.name} уже существует."
+        return f"error: note '{path.name}' exist"
     fm = ["---"]
     if tags: fm.append(f"tags: [{', '.join(t.strip() for t in tags.split(','))}]")
     if source: fm.append(f'source: "[[{source}]]"')
@@ -96,16 +105,16 @@ def write_note(title: str, body: str, source: str = "", tags: str = "") -> str:
     except ValueError:
         print(f"error: write_note rescan_file({str(path)})")
         pass  # OUT_DIR вне корня — write'ы в search попадать и не должны
-    return f"Записано: {path.name}"
+    return f"write_note: '{path.name}'"
 
 
 def main():
     global INDEX, OUT_DIR
     ap = argparse.ArgumentParser()
     ap.add_argument("--root", required=True)
-    ap.add_argument("--out", default=None, help="выходной vault для write_note")
+    ap.add_argument("--out", default=None, help="exit vault for write_note")
     ap.add_argument("--test", default=None, metavar="QUERY",
-                    help="не запускать сервер, а протестировать тула запросом")
+                    help="test tool without server run")
     args = ap.parse_args()
     INDEX = VaultIndex(args.root)
     INDEX.scan()

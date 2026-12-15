@@ -448,6 +448,22 @@ def _g_clean_reply(agent, res) -> str | None:
         return "reply contains malformed tool-call markup"
     return None
 
+def _g_kb_read_before_report(agent, res) -> str | None:
+    """search открывает долг: доклад о vault возможен только после
+    успешного read_note. Долг закрывает любой успешный read_note."""
+    if not res.done or res.tool is not None:
+        return None
+    last_read, last_search = -1, -1
+    for i, e in enumerate(agent.trace):
+        if e["name"] == "read_note" and e["ok"]:
+            last_read = i
+        elif e["name"] == "search" and e["ok"]:
+            last_search = i
+    if last_search > last_read:
+        return ("search results are pointers — call read_note "
+                "on the best hit before reporting")
+    return None
+
 def _g_written_source_built(agent, res) -> str | None:
     """Постусловие write: исполняемый исходник, записанный в этой задаче,
     должен быть собран и запущен успешным execute после записи.
@@ -483,6 +499,7 @@ def _g_report_language(agent, res) -> str | None:
 DEFAULT_GOALS = [
     Goal("every action must succeed",                 _g_last_action_ok,     "every"),
     Goal("reply must be clean tool-call format",      _g_clean_reply,        "every"),
+    Goal("vault report requires a read_note",         _g_kb_read_before_report, "done"),
     Goal("task ends with a non-empty report",         _g_report_present,     "done"),
     Goal("a written program is built and run before finishing",
                                                       _g_written_source_built, "done"),
@@ -584,7 +601,7 @@ class Agent:
             tool_report = f"error: bad arguments for '{last_tool_call['name']}': {e}"
         t_tool = time.perf_counter() - t1
 
-        ok = not tool_report.startswith("error")
+        ok = not tool_report.lower().startswith("error")
         self.trace.append({
             "name": last_tool_call["name"], "ok": ok,
             "target": last_tool_call["args"].get("target", ""),
@@ -1013,20 +1030,25 @@ def build_system_prompt():
         "Always answer in the chat language — every reply, no exceptions.\n"
     )
     if cfg.memory_tools:
-        cfg.system_prompt += (
-            "Knowledge base tools (search/read_note/write_note) work with the "
-            "user's Obsidian vault: search first, then read_note for the full text.\n"
-            "Notes and knowledge-base files live in the vault — use "
-            "search/read_note for them, sandbox tools (read/list) are "
-            "for code files only.\n"
-            "Notes are reference material: find, read and briefly summarize — "
-            "never solve exercises or assignments found in notes.\n")
+            cfg.system_prompt += (
+                "Knowledge base tools (search/read_note/write_note) work with the "
+                "user's Obsidian vault.\n"
+                "Search results are pointers, not content: snippets only show WHICH "
+                "note may be relevant.\n"
+                "Before reporting anything about the vault, call read_note on the "
+                "best match — never build a report from search snippets alone.\n"
+                "Notes and knowledge-base files live in the vault — use "
+                "search/read_note for them, sandbox tools (read/list) are "
+                "for code files only.\n"
+                "Notes are reference material: find, read and briefly summarize — "
+                "never solve exercises or assignments found in notes.\n")
 
 def show_system_prompt():
     if not cfg.startup_actions["show_system_prompt"]: return
     ui.hrn(f"system_prompt:\n{cfg.system_prompt}")
 
 def init():
+    # ui.print_color_table()
     apply_args()
     clear_console()
     clear_sandbox()
@@ -1052,7 +1074,6 @@ def user_input() -> str | None:
 
 # main loop
 def main():
-    # ui.print_color_table()
     init()
     tests()
 

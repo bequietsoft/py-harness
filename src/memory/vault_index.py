@@ -1,20 +1,25 @@
 """Индекс vault: разбор .md на заголовки, [[линки]] и термины."""
 from __future__ import annotations
 
-import hashlib
+# import hashlib
+import math
 import re
+from collections import Counter
 from collections import defaultdict
 from dataclasses import dataclass, field
 from pathlib import Path
 
+
 HEADING_RE = re.compile(r"^(#{1,6})\s+(.+?)\s*$")
 LINK_RE = re.compile(r"\[\[([^\]#|]+)(?:#[^\]|]*)?(?:\|[^\]]*)?\]\]")
 WORD_RE = re.compile(r"\w{3,}", re.UNICODE)
+TOKEN_RE = re.compile(r"[а-яёa-z0-9]+")
 
+K1, B = 1.2, 0.75 # константы BM25, менять не нужно
 
 @dataclass
 class Note:
-    path: str                                  # относительный путь
+    path: str # относительный путь
     title: str = ""
     lines: list[str] = field(default_factory=list)
     headings: list[tuple[int, int, str]] = field(default_factory=list)  # (level, line, title)
@@ -25,8 +30,8 @@ class Note:
 class VaultIndex:
     def __init__(self, root: str | Path):
         self.root = Path(root).resolve()
-        self.notes: dict[str, Note] = {}
-        self.by_title: dict[str, str] = {}                 # lower title -> relpath
+        self.notes = {}
+        self.by_title: dict[str, str] = {} # lower title -> relpath
         self.term_index: dict[str, set[str]] = defaultdict(set)
 
     def scan(self) -> int:
@@ -39,6 +44,7 @@ class VaultIndex:
         if p.suffix != ".md" or not p.exists():
             return
         old = self.notes.pop(self._rel(p), None)
+        
         if old:
             for t in old.terms:
                 if t in self.term_index:
@@ -47,6 +53,7 @@ class VaultIndex:
                         del self.term_index[t]
 
         self._index_file(p)
+        self._tf = None # набор заметок изменился — кэш BM25 устарел
 
     # ---------- разбор ----------
 
@@ -127,6 +134,38 @@ class VaultIndex:
             results.append({"path": rel, "score": score, "snippet": snippet[:200]})
         return results
 
-    # метод-адаптер для MCP-server 
     def search(self, query: str, top_k: int = 8) -> list[dict]:
-        return self.lexical_search(query, top_k)
+        """BM25-поиск: редкие слова весят больше обычных."""
+        qterms = [t for t in TOKEN_RE.findall(query.lower()) if len(t) > 1]
+        if not qterms:
+            return []
+
+        if not getattr(self, "_tf", None):      # первый вызов — строим кэш
+            self._tf, self._len = {}, {}
+            for path, note in self.notes.items():
+                counts = Counter(TOKEN_RE.findall(" ".join(note.lines).lower()))
+                self._tf[path] = counts
+                self._len[path] = sum(counts.values())
+
+        N = len(self.notes)
+        avgdl = (sum(self._len.values()) / N) or 1
+        # сколько заметок содержат каждое слово запроса
+        dfs = {t: sum(1 for c in self._tf.values() if t in c) for t in qterms}
+
+        hits = []
+        for path in self.notes:
+            score = 0.0
+            for t in qterms:
+                tf = self._tf[path].get(t, 0)
+                if not tf:
+                    continue
+                idf = math.log((N - dfs[t] + 0.5) / (dfs[t] + 0.5) + 1.0)
+                score += idf * tf * (K1 + 1) / (
+                    tf + K1 * (1 - B + B * self._len[path] / avgdl))
+            if score:
+                # первая строка заметки, где есть хоть одно слово запроса
+                snippet = next((ln.strip()[:80] for ln in self.notes[path].lines
+                                if any(t in ln.lower() for t in qterms)), "")
+                hits.append({"path": path, "score": score, "snippet": snippet})
+        hits.sort(key=lambda h: -h["score"])
+        return hits[:top_k]
