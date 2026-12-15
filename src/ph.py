@@ -835,19 +835,22 @@ class Agent:
         if isinstance(task, str):
             task = Task(task)
         self.goals = task.goals or DEFAULT_GOALS
-        self.trace = []                      # каждая задача — с чистой трассы
+        self.trace = [] # каждая задача с чистой трассы
         self.context.append({"role": "user", "content": task.text})
         self._pending = None
         calls: list[str] = []
         budget = budget or task.budget or self.max_runs
 
-        for run in range(budget + 1):        # потолок вызовов модели: budget+1
+        for run in range(budget + 1): # потолок вызовов модели: budget+1
             res = self.step(self._pending, calls)
             res.runs = run + 1
             self._pending = None
 
+            if run == budget:
+                res.done = True # потолок: done-цели обязаны отработать
+
             # бюджет = успешные вызовы тулов: бюджетный успех завершает
-            # решение — цели 'done' проверяются на нём же, без нового хода
+            # решение: цели 'done' проверяются на нём же, без нового хода
             solved = sum(1 for e in self.trace
                          if e["ok"] and e["name"] != "message")
             if res.tool and not res.tool_report.startswith("error") \
@@ -866,7 +869,6 @@ class Agent:
                     fails.append(msg if msg == g.describe # дедупликация репромпта
                                  else f"{g.describe} — {msg}")
 
-
             if not fails:
                 if res.done:
                     return self._finish(res, ok=True)
@@ -874,7 +876,8 @@ class Agent:
                     self._pending = self._tool_msg(
                         res, "Reply with a short report to the user now.")
                     continue
-                return self._finish(res, ok=True)   # потолок: решение принято
+                raise RuntimeError(          # недостижимо: не-done без fails
+                    "task loop: no done, no fails on ceiling")
 
             if run < budget:
                 self._pending = self._tool_msg(
@@ -883,7 +886,7 @@ class Agent:
                 continue
             return self._finish(res, ok=False)      # бюджет исчерпан
 
-        return self._finish(res, ok=False)
+        raise RuntimeError("task loop: ceiling without finish")  # недостижимо
 
 
     @staticmethod
@@ -901,7 +904,7 @@ class Agent:
 
 
 
-# memory
+# ────────────────────────────── memory ─────────────────────────────
 
 def _mcp_runner(name: str) -> Callable:
     def run(**kwargs):
