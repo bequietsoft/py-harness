@@ -125,7 +125,9 @@ def main():
             async with Client(mcp) as c:
                 tools = await c.list_tools()
                 print("Тулы:", [t.name for t in tools])
-                print(await c.call_tool("search", {"query": args.test}))
+                r = await c.call_tool("search", {"query": args.test})
+                print(getattr(r, "data", None) or r)
+
         asyncio.run(run())
     else:
         mcp.run()  # stdio — это подключение для py-harness
