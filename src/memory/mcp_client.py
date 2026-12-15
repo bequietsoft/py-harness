@@ -1,26 +1,48 @@
-"""Синхронный MCP-клиент: поднимает mcp_server.py подпроцессом, ходит JSON-RPC по stdio."""
+""" Синхронный MCP-клиент: поднимает mcp_server.py подпроцессом, ходит JSON-RPC по stdio. """
 import json
 import os
 import subprocess
 import sys
+import collections
+import threading
 
 
 class McpBridge:
     def __init__(self, script: str, root: str, out: str | None = None):
         script = os.path.abspath(script)
-        root = os.path.abspath(root)              # <-- фикс
+        root = os.path.abspath(root)
         if out:
-            out = os.path.abspath(out)            # для write_note та же история
+            out = os.path.abspath(out)
         cmd = [sys.executable, script, "--root", root]
         if out:
             cmd += ["--out", out]
+
+        env = os.environ.copy()
+        env["FASTMCP_SHOW_SERVER_BANNER"] = "false"
+        env["FASTMCP_LOG_LEVEL"] = "ERROR"
+
         self.p = subprocess.Popen(
             cmd, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,                      # было: stderr наследовался
             text=True, encoding="utf-8", bufsize=1,
-            cwd=os.path.dirname(script))
+            cwd=os.path.dirname(script),
+            env=env)                                     # тихий FastMCP
+        self._errbuf: collections.deque[str] = collections.deque(maxlen=30)
+        threading.Thread(target=self._drain_stderr, daemon=True).start()
+
         self._id = 0
         self.tools: dict[str, dict] = {}
         self._handshake()
+
+    # главный поток:  Popen → start(поток) → _handshake → _rpc-запросы ...
+    # поток-дренчер:                     └─→ for line in self.p.stderr: буфер ←── ждет строк
+    def _drain_stderr(self) -> None:
+        """Собирает stderr сервера в кольцевой буфер: показываем только при падении."""
+        try:
+            for line in self.p.stderr:
+                self._errbuf.append(line.rstrip())
+        except (ValueError, OSError):
+            pass                     # stderr закрылся при terminate — штатно
 
     def _rpc(self, method: str, params: dict | None = None) -> dict:
         self._id += 1
@@ -58,6 +80,13 @@ class McpBridge:
         if self.p.poll() is None:
             self.p.terminate()
             try:
-                self.p.wait(timeout=3) # Грейсфул-шатдаун
+                # graceful shutdown
+                self.p.wait(timeout=3)
             except subprocess.TimeoutExpired:
                 self.p.kill()
+        # показ буфера, если сервер умер нештатно
+        if self.p.returncode not in (None, 0) and self._errbuf:
+            import ui
+            ui.err("mcp server stderr:")
+            for ln in self._errbuf:
+                ui.err(ln)

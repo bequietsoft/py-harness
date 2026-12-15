@@ -6,235 +6,14 @@ import sys
 import time
 import re
 import hashlib
-
+import requests
 import argparse
+
 from dataclasses import dataclass, field
 from typing import Callable
 
-import requests
-
-# ────────────────────────────── config ──────────────────────────────
-
-class Cfg:
-    def __init__(self):
-        self.endpoint             = "http://localhost:11434"
-        # self.model                = "ornith-1.5:9b" 
-        self.model                = "lfm3:1.7b" 
-        self.home                 = "sandbox"
-        self.role                 = "You are a fast and accurate coding assistant"
-        self.user_tag             = ">"
-        self.temperature          = 0.1
-        self.repeat_penalty       = 1.1   # штраф за повторы: гасит дубли докладов
-        self.num_ctx              = 4096
-        self.ctx_budget           = 0.6
-        self.keep_alive           = -1    # -1 хранить модель в VRAM подольше
-        self.thinking             = False
-        self.warmup               = True   # прогрев модели при старте
-
-        self.timeout              = 10    # запуск программы
-        self.build_timeout        = 30    # компиляция (медленнее запуска)
-        self.chat_timeout         = 120   # ответ модели: cold start + генерация
-
-        self.max_runs             = 8
-
-        self.memory_tools         = True   # тулы базы знаний (search/read_note/write_note)
-        self.memory_script        = "memory/mcp_server.py"  # относительно src/ (рядом с ph.py)
-        self.memory_vault         = "vaults/test"           # относительно cwd запуска (корень репо)
-        self.memory_out           = None   # выходной vault для write_note
-
-        self.debug_show = {
-            "response_raw":       True,
-            "thinking":           True,
-            "done":               True,
-            "happy_kitty":        True    # довольный котенок когда задача done
-        }
-        self.startup_actions = {
-            "clear_console":      True,
-            "clear_sandbox":      True,
-            "show_config":        True,
-            "show_backend":       True,
-            "show_system_prompt": True,
-        }
-        self.user_language        = "russian (русский)"
-        self.code_stack           = "c++"
-        self.exit_commands        = ("", "exit", "quit", "bye", "q", "e")
-
-        # не входящие в cfg.json:
-        self.mcp                  = None # McpBridge, создаётся в connect_memory()
-        self.args                 = None
-        self.capabilities         = None # model capabilities
-        self.system_prompt        = None
-
-cfg = Cfg()
-
-
-# ────────────────────────────── ui ──────────────────────────────────
-
-_ANSI = True # sys.stdout.isatty() # гасить ANSI, когда stdout не терминал
-
-class UI:
-    RST      = "\033[0m"        if _ANSI else ""
-    GRAY     = "\033[90m"       if _ANSI else ""
-    GREEN    = "\033[38;5;114m" if _ANSI else ""
-    SAND     = "\033[38;5;180m" if _ANSI else ""
-    ORANGE   = "\033[38;5;214m" if _ANSI else ""
-    YELLOW   = "\033[38;5;226m" if _ANSI else ""
-    ERR_CLR  = "\033[38;5;196m" if _ANSI else ""
-    BLUE     = "\033[38;5;33m"  if _ANSI else ""
-    BASH_CLR = "\033[38;5;120m" if _ANSI else ""
-
-    def _say(self, text: str, color: str = "") -> None:
-        print(f"{color}{text}{self.RST}" if color else text)
-
-    def raw(self, text: str) -> None: self._say(text, self.GRAY)
-    def err(self, text: str) -> None: self._say(text, self.ERR_CLR)
-    def hrn(self, text: str) -> None: self._say(text, self.SAND)
-    def cmd(self, text: str) -> None: self._say(text, self.BASH_CLR)
-    def wrn(self, text: str) -> None: self._say(text, self.YELLOW)
-    def tst(self, text: str) -> None: self._say(text, self.BLUE)
-    def mod(self, text: str) -> None: self._say(text, self.ORANGE)
-
-    def user(self, text: str) -> None:
-        print(f"{self.GREEN}{cfg.user_tag} {text}{self.RST}")
-
-    def _fmt_t(self, t: float) -> str:
-        return f"{t:.2f}s" if t >= 1 else f"{t*1000:.0f}ms"
-    def stat(self, stats: dict, context_len: int = 0,
-             t_gen: float = 0.0, t_tool: float = 0.0) -> None:
-        if not stats.get("eval_count"):
-            return
-        gen_s = stats["eval_duration"] / 1e9
-        pr_s  = stats.get("prompt_eval_duration", 0) / 1e9
-        parts = [f"gen: {stats['eval_count'] / gen_s:.1f} tok/s"]
-        if pr_s:
-            parts.append(f"prompt: {stats['prompt_eval_count'] / pr_s:.1f} tok/s")
-
-        used = stats.get("prompt_eval_count", 0)
-        if used:
-            pct = used / cfg.num_ctx * 100
-            flag = " !" if pct >= 90 else ""  # близко к переполнению
-            parts.append(f"ctx: {used}/{cfg.num_ctx} ({pct:.0f}%){flag}")
-
-        if context_len:
-            parts.append(f"msgs: {context_len}")
-        if t_gen:
-            parts.append(f"t_gen {self._fmt_t(t_gen)}")
-        if t_tool:
-            parts.append(f"t_tool {self._fmt_t(t_tool)}")
-        self.raw(" | ".join(parts))
-
-    def rst(self) -> None: print(f"{ui.RST}", end="", flush=True)
-
-    def tool_report(self, name: str, text: str) -> None:
-        """Отчёт тула: заголовок песочный, тело — белое,
-        stdout — голубой как cmd, stderr — красный."""
-        self._say(f"called tool: '{name}'", self.SAND)
-        body_is_error = text.startswith("error:")
-        out = []
-        in_stderr = in_stdout = False
-        for ln in text.splitlines():
-            if body_is_error:
-                out.append(self.ERR_CLR + ln)
-                continue
-            if ln.startswith("stderr:"):
-                in_stderr, in_stdout = True, False
-                out.append(self.RST + ln)
-            elif ln.startswith("stdout:"):
-                in_stdout, in_stderr = True, False
-                out.append(self.RST + ln)
-            elif ln.startswith("note:"):
-                in_stderr = in_stdout = False
-                out.append(self.SAND + ln)
-            elif in_stderr:
-                out.append(self.ERR_CLR + ln)
-            elif in_stdout:
-                out.append(self.BASH_CLR + ln)
-            else:
-                out.append(self.RST + ln)      # тело отчёта — белое
-        if out:
-            print("\n".join(out) + self.RST)
-
-    
-
-    def print_color_table(self):
-        for i in range(256):
-            print(f"\033[38;5;{i}m{i:3d}\033[0m", end="  ")
-        print()
-
-    # ────────────────────────────── ui - kitten ──────────────────────────────
-
-    HIDE = "\033[?25l"   # спрятать курсор
-    SHOW = "\033[?25h"   # показать курсор
-    UP3 = "\033[3A"      # курсор на 3 строки вверх
-    CLR = "\033[2K"      # очистка текущей строки
-    CAT_FRAMES = [
-        ["  ^ ^  ", " (O O) ", "__|||  "],
-        ["  ^ ^  ", " (o o) ", " _|||  "],
-        ["  ^ ^  ", " (- -) ", "  |||  "],
-        ["  ^ ^  ", " (o o) ", "  |||_ "],
-        ["  ^ ^  ", " (O O) ", "  |||__"],
-        ["  ^ ^  ", " (o o) ", "  |||_ "],
-        ["  ^ ^  ", " (- -) ", "  |||  "],
-        ["  ^ ^  ", " (o o) ", " _|||  "],
-    ]
-
-    def _drain_stdin(self) -> None:
-        """Вычитать всё, что попало в буфер ввода за время анимации:
-        иначе случайный Enter прочитается input() как пустая строка = выход."""
-        try:
-            import msvcrt                       # Windows
-            while msvcrt.kbhit():
-                msvcrt.getwch()                 # выкидываем символ
-        except ImportError:                     # POSIX
-            import select
-            fd = sys.stdin.fileno()
-            while select.select([fd], [], [], 0)[0]:
-                if not sys.stdin.read(1):
-                    break                       # EOF — выходим
-
-    def happy_kitty(self, run_s: float = 2) -> None:
-        """Анимация после task: done. Живёт run_s или до первой клавиши;
-        затем стирает себя и отдаёт строку ввода."""
-        if not cfg.debug_show.get("happy_kitty"):
-            return
-        if cfg.args and cfg.args.test:      # отсекаем только --test-прогоны
-            return
-        if os.name == "nt":
-            os.system("")                   # включить ANSI в консоли Windows
-        try:
-            import msvcrt
-            def pressed(): return bool(msvcrt.kbhit())
-        except ImportError:                 # POSIX
-            import select
-            def pressed():
-                return bool(select.select([sys.stdin], [], [], 0)[0])
-
-        t0 = time.monotonic()
-        step = 0
-        try:
-            while True:
-                if time.monotonic() - t0 >= run_s or pressed():
-                    break
-                if step == 0:
-                    print(self.HIDE, end="")          # спрятали — и сразу первый кадр
-                else:
-                    print(self.UP3, end="")
-                print("\n".join(self.CLR + ui.GREEN + line
-                                for line in self.CAT_FRAMES[step % len(self.CAT_FRAMES)])
-                    + ui.RST)
-                step += 1
-                time.sleep(0.25)
-        except KeyboardInterrupt:
-            pass                            # Ctrl+C убивает только кота
-        finally:
-            if step:                        # кот успел нарисоваться — стереть
-                print(f"\r{ui.RST}{self.UP3}{self.CLR}\033[1B{self.CLR}\033[1B{self.CLR}\033[2A",
-                    end="", flush=True)
-            print(self.SHOW, end="", flush=True) # курсор вернуть всегда
-            self._drain_stdin()
-
-ui = UI()
-
+from cfg import cfg
+from ui import ui
 
 # ────────────────────────────── tools ───────────────────────────────
 
@@ -404,7 +183,7 @@ def run_execute(source: str = "", target: str = "debug") -> str:
         ui.cmd(f"cmd: {cmd}")
         cp = subprocess.run(cmd, capture_output=True, text=True,
                             encoding="utf-8", errors="replace",
-                            timeout=cfg.build_timeout,
+                            timeout=cfg.timeouts["build"],
                             stdin=subprocess.DEVNULL)
         if cp.returncode != 0:
             return f"error: build failed ({mode})\n{_filter_compiler_output(cp.stderr)}"
@@ -420,13 +199,13 @@ def run_execute(source: str = "", target: str = "debug") -> str:
     try:
         cp = subprocess.run(run_cmd, capture_output=True, text=True,
                             encoding="utf-8", errors="replace",
-                            timeout=cfg.timeout,
+                            timeout=cfg.timeouts["run"],
                             stdin=subprocess.DEVNULL)
     except subprocess.TimeoutExpired as e:
         out = e.stdout or ""
         if isinstance(out, bytes):
             out = out.decode("utf-8", "replace")
-        return (f"error: program timed out after {cfg.timeout}s — likely waits "
+        return (f"error: program timed out after {cfg.timeouts["run"]}s — likely waits "
                 "for user input or loops forever; programs must not require "
                 "interactive input\n"
                 f"stdout tail:\n{_truncate_output(out, limit=5)}")
@@ -589,7 +368,7 @@ def _stream_read(payload: dict) -> dict:
     content, calls, stats, in_think = "", [], {}, False
     with requests.post(f"{cfg.endpoint}/api/chat", data=body,
                        headers={"Content-Type": "application/json"},
-                       stream=True, timeout=(5, cfg.chat_timeout)) as r:
+                       stream=True, timeout=(5, cfg.timeouts["chat"])) as r:
         for line in r.iter_lines():
             if not line:
                 continue
@@ -940,8 +719,11 @@ PROMPTS_SHORTCUTS = {
     "w4": "удали README.md",
     "w5": "прочитай файл notes.txt",   # не существует: not found → list → пусто → message
     "w6": "удали absent.cpp",          # not found → list → message
-    "e0": "найди в базе знаний заметку про динамическую память",
-    "e1": "прочитай заметку notes.txt",
+    "e00": "найди в базе знаний заметку про динамическую память",
+    "e01": "что такое динамическая память?",
+    "e10": "найди информацию о статической памяти",
+    "e11": "статическая память это что такое?",
+    "e20": "прочитай заметку notes.txt",
 }
 def shortcuts(i: str) -> str:
     if i in PROMPTS_SHORTCUTS:
@@ -1115,14 +897,14 @@ def apply_args():
 def clear_console():
     if not cfg.startup_actions["clear_console"]: return
     subprocess.run(["cmd", "/c", "cls"] if os.name == "nt" else ["clear"])
-    ui.hrn("clear console")
+    # ui.hrn("clear console")
 
 def clear_sandbox():
     if not cfg.startup_actions["clear_sandbox"]: return
     shutil.rmtree(cfg.home, ignore_errors=True)
     os.makedirs(cfg.home, exist_ok=True)
     _LAST_BUILD_HASHES.clear()
-    ui.hrn("clear sandbox")
+    # ui.hrn("clear sandbox")
 
 def show_config():
     if not cfg.startup_actions["show_config"]: return
@@ -1132,13 +914,16 @@ def show_config():
         if isinstance(v, bool):
             return "on" if v else "off"
         if isinstance(v, str):
-            s = v if len(v) <= 40 else v[:37] + "..."
+            s = v if len(v) <= 200 else v[:37] + "..."
             return f"'{s}'"
         if isinstance(v, float):
-            return f"{v:g}"                            # 0.6, а не 0.600000
-        if isinstance(v, dict):                        # флаги: только включённые
-            on = [k for k, x in v.items() if x]
-            return f"[{','.join(on)}]" if on else "[none]"
+            return f"{v:g}"
+        if isinstance(v, dict):
+            if all(isinstance(x, bool) for x in v.values()):   # флаги: только включённые
+                on = [k for k, x in v.items() if x]
+                return f"[{','.join(on)}]" if on else "[none]"
+            items = [f"{k}={x}" for k, x in v.items()]         # скаляры: все пары
+            return f"[{','.join(items)}]" if items else "[none]"
         if isinstance(v, (list, tuple, set)):
             items = [str(x) for x in v]
             s = ",".join(items[:6]) + (",..." if len(items) > 6 else "")
@@ -1152,8 +937,8 @@ def show_config():
 def check_backend():
     try:
         info = requests.get(
-            f"{cfg.endpoint}/api/tags",
-            timeout=cfg.timeout
+            f"{cfg.endpoint}/api/tags", 
+            timeout=cfg.timeouts["chat"]
         ).json()
     except requests.ConnectionError:
         ui.err(f"error: endpoint '{cfg.endpoint}' is not reachable")
@@ -1170,7 +955,7 @@ def check_capabilities():
     try:
         show = requests.post(
             f"{cfg.endpoint}/api/show", json={"model": cfg.model},
-            timeout=cfg.timeout
+            timeout=cfg.timeouts["chat"]
         ).json()
     except requests.ConnectionError:
         ui.err(f"error: endpoint '{cfg.endpoint}' is not reachable")
@@ -1200,7 +985,7 @@ def warmup_model():
                             "tools": make_tools(),
                             "keep_alive": cfg.keep_alive,
                             "stream": False},
-                      timeout=(5, cfg.chat_timeout))
+                      timeout=(5, cfg.timeouts["chat"]))
         ms = int((time.perf_counter() - t0) * 1000)
         print(f"\r{ui.SAND}model warmup done ({ms} ms){ui.RST}")
     except requests.RequestException as e:

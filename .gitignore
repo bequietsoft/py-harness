@@ -227,6 +227,5 @@ __marimo__/
 *.chat.md
 *.log
 sandbox/
-vaults/*
-!vaults/test/
+vaults
 scripts/

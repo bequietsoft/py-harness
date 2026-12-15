@@ -1,14 +1,17 @@
 """MCP-сервер: тула search / read_note / write_note над vault_index."""
-import argparse, asyncio, re
+import argparse
+import asyncio
+import re
 
 from fastmcp import FastMCP, Client
 from vault_index import VaultIndex
 
-MAX_NOTE = 2000   # символов в отчёте read_note
+MAX_NOTE_CHARS = 1024  # символов в отчёте read_note
 
 mcp = FastMCP("obsidian-kb")
 INDEX: VaultIndex
 OUT_DIR = None  # выходное хранилище для write_note
+
 
 @mcp.tool
 def search(query: str, top_k: int = 8) -> str:
@@ -19,6 +22,43 @@ def search(query: str, top_k: int = 8) -> str:
     return "\n".join(f"{h['path']} (score={h['score']:.0f})\n  {h['snippet']}"
                      for h in hits)
 
+# read_note helper
+HEAD_RE = re.compile(r"^(#{1,6})\s+(.*)$")
+BOLD_RE = re.compile(r"^\*\*_.+_\*\*$")
+def note_outline(text: str) -> str:
+    """Структура заметки деревом. Жирные подзаголовки **_..._**
+    считаются детьми последнего markdown-заголовка."""
+    items = []
+    last_h = None
+    for ln in text.splitlines():
+        s = ln.strip()
+        m = HEAD_RE.match(s)
+        if m:
+            last_h = len(m.group(1))
+            items.append((last_h, m.group(2).strip()))
+        elif BOLD_RE.match(s):
+            items.append(((last_h or 1) + 1, s.strip("*_ ")))
+    if not items:
+        return "(no headings)"
+
+    def has_next_sibling(i):
+        lvl = items[i][0]
+        for l, _ in items[i + 1:]:
+            if l <= lvl:
+                return l == lvl
+        return False
+
+    base = min(lvl for lvl, _ in items) - 1
+    lines, ancients = [], []
+    for i, (lvl, title) in enumerate(items):
+        depth = min(lvl - base, len(ancients) + 1)   # не глубже уже увиденного
+        prefix = "".join("│   " if s else "    " for s in ancients[:depth - 1])
+        prefix += "├── " if has_next_sibling(i) else "└── "
+        lines.append(prefix + title)
+        ancients = ancients[:depth - 1] + [has_next_sibling(i)]
+    return "\n".join(lines)
+
+
 
 @mcp.tool
 def read_note(path: str) -> str:
@@ -26,10 +66,14 @@ def read_note(path: str) -> str:
     note = INDEX.notes.get(path)
     if not note:
         return f"Заметка не найдена: {path}"
+
     text = "\n".join(note.lines)
-    if len(text) > MAX_NOTE:
-        text = text[:MAX_NOTE] + \
-            f"\n... (note truncated, {len(text)} chars total)"
+    if len(text) > MAX_NOTE_CHARS:
+        tail = text[MAX_NOTE_CHARS:]
+        outline = note_outline(tail)
+        return (f"{text[:MAX_NOTE_CHARS]}\n"
+                f"... (note truncated, {len(text)} chars total)\n"
+                f"outline of the remaining part:\n{outline}")
     return text
 
 
