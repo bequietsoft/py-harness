@@ -9,6 +9,7 @@ class Cfg:
         self.temperature          = 0.1
         self.repeat_penalty       = 1.1   # штраф за повторы: гасит дубли докладов
         self.num_ctx              = 4096
+        self.max_sentence         = 256
         self.ctx_budget           = 0.6
         self.keep_alive           = -1    # -1 хранить модель в VRAM подольше
         self.thinking             = False

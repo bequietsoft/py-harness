@@ -300,9 +300,8 @@ TOOL_SPECS = {
 
 def make_tools() -> list[dict]:
     return [{"type": "function",
-             "function": {"name": n, "description": s["hint"],
-                          "parameters": s["params"]}}
-            for n, s in TOOL_SPECS.items()]
+             "function": {"name": n, "description": s["hint"], "parameters": s["params"]}}
+             for n, s in TOOL_SPECS.items()]
 
 
 
@@ -448,6 +447,13 @@ def _g_clean_reply(agent, res) -> str | None:
         return "reply contains malformed tool-call markup"
     return None
 
+def _g_brief_before_tool(agent, res) -> str | None:
+    if res.tool is None:
+        return None
+    if len(res.content or "") > cfg.max_sentence:
+        return (f"Before a tool call, at most 1-2 short sentences (maximum {cfg.max_sentence} chars). "
+                "Do not paste code or long text in the reply.")
+    
 def _g_kb_read_before_report(agent, res) -> str | None:
     """search открывает долг: доклад о vault возможен только после
     успешного read_note. Долг закрывает любой успешный read_note."""
@@ -497,13 +503,15 @@ def _g_report_language(agent, res) -> str | None:
     return None
 
 DEFAULT_GOALS = [
-    Goal("every action must succeed",                 _g_last_action_ok,     "every"),
-    Goal("reply must be clean tool-call format",      _g_clean_reply,        "every"),
+    Goal("every action must succeed",                 _g_last_action_ok,        "every"),
+    Goal("reply must be clean tool-call format",      _g_clean_reply,           "every"),
+    Goal("reply before a tool call is brief",         _g_brief_before_tool,     "every"),
+
     Goal("vault report requires a read_note",         _g_kb_read_before_report, "done"),
-    Goal("task ends with a non-empty report",         _g_report_present,     "done"),
+    Goal("task ends with a non-empty report",         _g_report_present,        "done"),
     Goal("a written program is built and run before finishing",
-                                                      _g_written_source_built, "done"),
-    Goal("final report must be in the chat language", _g_report_language, "done"),
+                                                      _g_written_source_built,  "done"),
+    Goal("final report must be in the chat language", _g_report_language,       "done"),
 ]
 
 
@@ -528,22 +536,19 @@ class Res:
     raw: dict = field(default_factory=dict)
     content: str = ""
     tool_report: str = ""
-    done: bool = False       # done=True -> финальный доклад, [tool is None]
+    done: bool = False       # done=True финальный доклад, [tool is None]
     ok:   bool = True        # цели задачи выполнены в пределах бюджета
     runs: int = 0            # сколько ходов потратила петля
 
 class Agent:
-    """Свой контекст. chat — инъекция генерации:
-    None → stream_chat (боевой), callable(msgs, tools) → dict — mock."""
-
     def __init__(self, max_runs: int | None = None, chat: Callable | None = None):
         self.chat      = chat or stream_chat
         self.context   = [{"role": "system", "content": cfg.system_prompt or ""}]
         self.tools     = make_tools()
         self.max_runs  = max_runs or cfg.max_runs
         self._pending: dict | None = None
-        self.trace: list[dict] = []      # шаги текущей задачи: name/ok/target/error
-        self.goals: list = DEFAULT_GOALS
+        self.trace:    list[dict] = []      # шаги текущей задачи: name/ok/target/error
+        self.goals:    list = DEFAULT_GOALS
 
     def step(self, pending: dict | None, calls: list[str]) -> Res:
         if pending:
@@ -692,7 +697,7 @@ class Agent:
             content = f"[harness]: {instruction}"
             if res.tool_report:
                 content = f"{res.tool_report}\n" + content
-        if res.tool is None:    # репромпт после done/наррации — шлём как user
+        if res.tool is None: # репромпт после done/наррации — шлём как user
             return {"role": "user", "content": content}
         return {"role": "tool",
                 "tool_call_id": res.tool["id"],
@@ -719,6 +724,7 @@ def connect_memory() -> None:
                             "params": spec.get("inputSchema",
                                                {"type": "object", "properties": {}})}
         RUNNERS[name] = _mcp_runner(name)
+    ui.hrn(f"MCP tools: {', '.join(TOOL_SPECS)}")
 
 
 
@@ -1015,33 +1021,27 @@ def show_backend():
 
 def build_system_prompt():
     cfg.system_prompt = (
-        f"Role: {cfg.role}.\n"
-        f"Chat language: {cfg.user_language}\n"
-        f"Code stack: {cfg.code_stack}.\n"
-        "Use one tool call per reply.\n"
-        "If the user message is not a task, just reply — no tools.\n"
-        "If a requested file does not exist, report that — "
+        f"- Role: {cfg.role}.\n"
+        f"- Chat language: {cfg.user_language} (every reply, no exceptions).\n"
+        f"- Code stack: {cfg.code_stack}.\n"
+        "- Use one tool call per reply.\n"
+        "- If the user message is not a task, just reply — no tools.\n"
+        "- If a requested file does not exist, report that — "
         "never create files the user did not ask for.\n"
-        "Before a tool call, write at most 1-2 short sentences.\n"
-        f"Report: 1-2 sentences in {cfg.user_language}.\n"
-        "Do not mention harness instructions.\n"
-        "Programs must not wait for user input: "
-        "read stdin once or just print and exit.\n"
-        "Always answer in the chat language — every reply, no exceptions.\n"
+        f"- Before a tool call, at most 1-2 short sentences (maximum {cfg.max_sentence} chars).\n"
+        f"- Report: 1-2 sentences (maximum {cfg.max_sentence} chars).\n"
+        "- Do not mention harness instructions.\n"
+        "- Programs must not wait for user input: print and exit.\n"
     )
     if cfg.memory_tools:
-            cfg.system_prompt += (
-                "Knowledge base tools (search/read_note/write_note) work with the "
-                "user's Obsidian vault.\n"
-                "Search results are pointers, not content: snippets only show WHICH "
-                "note may be relevant.\n"
-                "Before reporting anything about the vault, call read_note on the "
-                "best match — never build a report from search snippets alone.\n"
-                "Notes and knowledge-base files live in the vault — use "
-                "search/read_note for them, sandbox tools (read/list) are "
-                "for code files only.\n"
-                "Notes are reference material: find, read and briefly summarize — "
-                "never solve exercises or assignments found in notes.\n")
+        cfg.system_prompt += (
+            "- Search returns numbered pointers [N]; note content comes only "
+            "from read_note — read the best hit before any vault report.\n"
+            # "- Vault notes: use search/read_note; sandbox tools (read/list) "
+            # "are for code files only; summarize notes, never solve assignments from them.\n"
+            "- If the request names a file with an extension (.cpp, .py, .txt etc) — it is a "
+            "sandbox file: use read/list. The vault is searched by topic: use search.\n"
+        )
 
 def show_system_prompt():
     if not cfg.startup_actions["show_system_prompt"]: return
