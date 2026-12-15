@@ -502,11 +502,38 @@ def _g_report_language(agent, res) -> str | None:
         return "final report must be in the chat language"
     return None
 
+_NOTE_HEADER_RE = re.compile(r"^note: (.+)$", re.MULTILINE)
+def _g_note_cited(agent, res) -> str | None:
+    if not (res.content or "").strip():
+        return None                      
+    # пустой доклад — дело _g_report_present;
+    # на краю бюджета (run == budget) доклада нет вовсе
+
+    reads = [c for c in agent.trace if c["name"] == "read_note" and c.get("ok")]
+    if not reads:
+        return None
+    names = []
+    for c in reads:
+        m = _NOTE_HEADER_RE.search(c.get("result") or "")
+        if m:
+            names.append(os.path.basename(m.group(1).strip()))
+    if not names:
+        return None
+    final = res.content or ""
+    for n in names:
+        stem = os.path.splitext(n)[0]
+        if n in final or stem in final:
+            return None
+    return (f"final report must cite the name of a note you actually read "
+            f"(one of: {', '.join(sorted(set(names)))})")
+
+
 DEFAULT_GOALS = [
     Goal("every action must succeed",                 _g_last_action_ok,        "every"),
     Goal("reply must be clean tool-call format",      _g_clean_reply,           "every"),
     Goal("reply before a tool call is brief",         _g_brief_before_tool,     "every"),
-
+    
+    Goal("final report cites a read note",            _g_note_cited,            "done"),
     Goal("vault report requires a read_note",         _g_kb_read_before_report, "done"),
     Goal("task ends with a non-empty report",         _g_report_present,        "done"),
     Goal("a written program is built and run before finishing",
@@ -607,15 +634,29 @@ class Agent:
         t_tool = time.perf_counter() - t1
 
         ok = not tool_report.lower().startswith("error")
-        self.trace.append({
-            "name": last_tool_call["name"], "ok": ok,
+        # self.trace.append({
+        #     "name": last_tool_call["name"], "ok": ok,
+        #     "target": last_tool_call["args"].get("target", ""),
+        #     "error": "" if ok else tool_report.splitlines()[0],
+        # })
+        VAULT_TOOLS = {"search", "read_note", "write_note"}
+        entry = {
+            "name":   last_tool_call["name"], 
             "target": last_tool_call["args"].get("target", ""),
-            "error": "" if ok else tool_report.splitlines()[0],
-        })
+            "error":  "" if ok else tool_report.splitlines()[0],
+            "ok":     ok,
+        }
+        if last_tool_call["name"] in VAULT_TOOLS:
+            entry["result"] = tool_report
+        self.trace.append(entry)
 
         ui.stat(out["stats"], len(self.context), t_gen=t_gen, t_tool=t_tool)
 
-        ui.tool_report(last_tool_call['name'], tool_report)
+        
+        if last_tool_call["name"] in VAULT_TOOLS:
+            ui.nte(tool_report)
+        else:
+            ui.tool_report(last_tool_call['name'], tool_report)
 
         return Res(
             done=False, content=out["content"], calls=calls, raw=out,
@@ -625,6 +666,7 @@ class Agent:
     def _finish(self, res: Res, ok: bool) -> Res:
         if res.tool is not None: # закрываем висящий tool_call перед выходом
             self.context.append(self._tool_msg(res))
+            self.context = self._sweep(self.context) 
         res.ok = ok
         if ok:
             if cfg.debug_show["done"]: ui.hrn("task: done")
@@ -694,7 +736,7 @@ class Agent:
     def _tool_msg(res: Res, instruction: str = None) -> dict:
         content = res.tool_report
         if instruction:
-            content = f"[harness]: {instruction}"
+            content = f"harness: {instruction}"
             if res.tool_report:
                 content = f"{res.tool_report}\n" + content
         if res.tool is None: # репромпт после done/наррации — шлём как user
@@ -702,6 +744,19 @@ class Agent:
         return {"role": "tool",
                 "tool_call_id": res.tool["id"],
                 "content": content}
+    
+    def _sweep(self, history: list) -> list:
+        """После завершения задачи крупные tool-отчёты сжимаются в заглушку:
+        содержание уже переработано в доклад модели. id и role сохраняются —
+        формат пары call/result не ломается. Последний ход не трогаем."""
+        for i, m in enumerate(history[1:-1]):
+            s = len(m.get("content", ""))
+            if m.get("role") == "tool" and s > cfg.tool_sweep_limit:
+                ui.hrn(f"harness: sweep {s} bytes")
+                head = m["content"].strip().splitlines()[0][:80]
+                history[i + 1] = dict(m, content=f"[{head} … output removed — "
+                                                "covered by your report above]")
+        return history
 
 
 
@@ -1048,7 +1103,6 @@ def show_system_prompt():
     ui.hrn(f"system_prompt:\n{cfg.system_prompt}")
 
 def init():
-    # ui.print_color_table()
     apply_args()
     clear_console()
     clear_sandbox()
@@ -1059,7 +1113,8 @@ def init():
     build_system_prompt()
     show_system_prompt()
     connect_memory()
-    warmup_model()
+    # warmup_model()
+    # ui.print_color_table()
 
 def user_input() -> str | None:
     try:

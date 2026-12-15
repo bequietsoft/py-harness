@@ -16,6 +16,7 @@ class UI:
     ERR_CLR  = "\033[38;5;196m" if _ANSI else ""
     BLUE     = "\033[38;5;33m"  if _ANSI else ""
     BASH_CLR = "\033[38;5;120m" if _ANSI else ""
+    NOTE_CLR = "\033[38;5;139m" if _ANSI else ""
 
     def _say(self, text: str, color: str = "") -> None:
         print(f"{color}{text}{self.RST}" if color else text)
@@ -27,6 +28,7 @@ class UI:
     def wrn(self, text: str) -> None: self._say(text, self.YELLOW)
     def tst(self, text: str) -> None: self._say(text, self.BLUE)
     def mod(self, text: str) -> None: self._say(text, self.ORANGE)
+    def nte(self, text: str) -> None: self._say(text, self.NOTE_CLR)
 
     def user(self, text: str) -> None:
         print(f"{self.GREEN}{cfg.user_tag} {text}{self.RST}")
@@ -88,11 +90,9 @@ class UI:
         if out:
             print("\n".join(out) + self.RST)
 
-    #
-
     def print_color_table(self):
         for i in range(256):
-            print(f"\033[38;5;{i}m{i:3d}\033[0m", end="  ")
+            print(f"\033[38;5;{i}m{i:3d}\033[0m", end="")
         print()
 
     # ────────────────────────────── ui - kitten ──────────────────────────────

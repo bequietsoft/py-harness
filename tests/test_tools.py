@@ -239,7 +239,44 @@ def test_empty_reply_rejected():
     joined = " ".join((m.get("content") or "") for m in agent.context)
     assert "final reply is empty" in joined, joined
 
-# history trimer
+# ────────────────────────────── goal: note cited ──────────────────────
+
+class _FakeAgent:
+    def __init__(self, trace):
+        self.trace = trace
+
+class _FakeRes:
+    def __init__(self, content):
+        self.content = content
+
+def test_goal_note_cited():
+    """Цель 'доклад цитирует прочитанную заметку': по трейсу read_note."""
+    ag = _FakeAgent(trace=[{"name": "read_note", "ok": True,
+                            "result": "note: vaults/test/02. Статическая память.md\n..."}])
+    ok = _FakeRes("Отчёт по заметке 02. Статическая память.md")
+    bad = _FakeRes("Всё изучено, всё хорошо")
+    assert ph._g_note_cited(ag, ok) is None
+    assert ph._g_note_cited(ag, bad) is not None
+
+def test_goal_note_cited_skips():
+    """Нет read_note / пустой доклад — цель молчит."""
+    ag = _FakeAgent(trace=[{"name": "write", "ok": True, "result": "saved"}])
+    assert ph._g_note_cited(ag, _FakeRes("Готово.")) is None
+    assert ph._g_note_cited(ag, _FakeRes("")) is None      # ловит _g_report_present
+
+def test_goal_note_cited_error_only():
+    """Ошибочные чтения не требуют цитаты."""
+    ag = _FakeAgent(trace=[{"name": "read_note", "ok": False,
+                            "result": "error: note 'x' not found"}])
+    assert ph._g_note_cited(ag, _FakeRes("Заметка не найдена.")) is None
+
+def test_goal_note_cited_repeat_read():
+    """Сокращённый повтор (2x) сохраняет заголовок — цитируемо."""
+    ag = _FakeAgent(trace=[{"name": "read_note", "ok": True,
+                            "result": "note: 02. Статическая память.md\n"
+                                      "note: this note was already read (2x) — shortened re-show:\n..."}])
+    assert ph._g_note_cited(ag, _FakeRes("Изучено: 02. Статическая память.md")) is None
+
 
 # ────────────────────────────── trim (по факту) ──────────────────────
 
@@ -291,8 +328,13 @@ ALL_TESTS = [
     test_custom_goals_in_task,
     test_empty_reply_rejected,
     test_trim_off_when_under_budget,
-    test_trim_by_fact_drops_old_keeps_tail
+    test_trim_by_fact_drops_old_keeps_tail,
+    test_goal_note_cited,
+    test_goal_note_cited_skips,
+    test_goal_note_cited_error_only,
+    test_goal_note_cited_repeat_read,
 ]
+
 
 for t in ALL_TESTS:
     t()

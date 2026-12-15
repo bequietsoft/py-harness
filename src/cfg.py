@@ -15,7 +15,7 @@ class Cfg:
         self.thinking             = False
         self.warmup               = True   # прогрев модели при старте
         self.max_runs             = 8
-
+        self.tool_sweep_limit     = 512    # сброс большИх отчетов из контекста
         self.memory_tools         = True   # тулы базы знаний (search/read_note/write_note)
         self.memory_script        = "memory/mcp_server.py"  # относительно src/ (рядом с ph.py)
         self.memory_vault         = "vaults/test"           # относительно cwd запуска (корень репо)

@@ -8,7 +8,7 @@ from vault_index import VaultIndex
 
 MAX_NOTE_CHARS = 1024  # символов в отчёте read_note
 LAST_HITS: dict[str, str] = {}  # "1" -> путь заметки из последнего search
-_LAST_READ: str | None = None   # путь последней прочитанной заметки
+_READS: dict[str, int] = {}     # путь -> сколько раз прочитано
 FILE_HINT_RE = re.compile(r"\.\w{1,5}\s*$")   # в mcp_server.py
 HEAD_RE = re.compile(r"^(#{1,6})\s+(.*)$")
 BOLD_RE = re.compile(r"^\*\*_.+_\*\*$")
@@ -23,11 +23,6 @@ def search(query: str, top_k: int = 8) -> str:
     """Поиск по базе знаний. Возвращает пронумерованные находки:
     [N] имя заметки (score=...). Дальше читайте заметку read_note(N)."""
 
-    # сброс артифактов поиска
-    global _LAST_READ
-    _LAST_READ = None          
-    LAST_HITS.clear()
-
     # чек на схожесть с файлом (тут спорно- нужно подумать) 
     q = query.strip()
     if FILE_HINT_RE.search(q):
@@ -36,7 +31,9 @@ def search(query: str, top_k: int = 8) -> str:
     
     hits = INDEX.search(query, top_k)
     if not hits:
+        LAST_HITS.clear()
         return "error: nothing found"
+    
     LAST_HITS.clear()
     for i, h in enumerate(hits, 1):
         LAST_HITS[str(i)] = h["path"]
@@ -82,37 +79,36 @@ def _note_outline(text: str) -> str:
 def read_note(path: str) -> str:
     """Текст заметки по номеру из последнего search(), например path="1".
     Допустимы номер, точное имя файла или точный путь."""
-    # извлечение заметки из найденного списка заметок
     key = path.strip().strip('"')
     if key in LAST_HITS:
         path = LAST_HITS[key]
-    note = INDEX.notes.get(path) or INDEX.find_note(path)   # только точные совпадения
+    note = INDEX.notes.get(path) or INDEX.find_note(path)
     if not note:
         return (f"error: note '{path}' not found — "
                 "call search and use the number in brackets")
-    
-    # запрет чтения повторно 
-    global _LAST_READ
-    if note.path == _LAST_READ:
-        # return ("note: same note as the previous read_note — its text is "
-        #         "still in the conversation above; use it, or search for "
-        #         "a different note")
-        return (f"note: same as the previous read_note (re-shown for context; "
-                f"first {MAX_NOTE_CHARS // 2} chars):\n{text[:MAX_NOTE_CHARS // 2]}")
-    _LAST_READ = note.path
-    
+
+    global _READS
+    n = _READS.get(note.path, 0) + 1
+    _READS[note.path] = n
     text = "\n".join(note.lines)
+    header = f"note: {note.path}"
+
+    if n > 1:                                  # мягкий повтор: половина вместо простыни
+        cut = MAX_NOTE_CHARS // 2
+        return (f"{header}\n"
+                f"note: this note was already read ({n}x) — shortened re-show:\n"
+                f"{text[:cut]}\n... (repeat, {len(text)} chars total)")
 
     if len(text) > MAX_NOTE_CHARS:
         tail = text[MAX_NOTE_CHARS:]
         ol = _note_outline(tail).splitlines()
         if len(ol) > 25:
             ol = ol[:25] + [f"... (+{len(ol) - 25} headings)"]
-        outline = "\n".join(ol)
-        return (f"{text[:MAX_NOTE_CHARS]}\n"
-                        f"... (note truncated, {len(text)} chars total)\n"
-                        f"outline of the remaining part:\n{outline}")
-    return text
+        return (f"{header}\n{text[:MAX_NOTE_CHARS]}\n"
+                f"... (note truncated, {len(text)} chars total)\n"
+                f"outline of the remaining part:\n" + "\n".join(ol))
+    return f"{header}\n{text}"
+
 
 
 @mcp.tool
