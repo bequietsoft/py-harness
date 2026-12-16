@@ -57,7 +57,8 @@ TOOL_SPECS = {
     },
 }
 
-_LAST_BUILD_HASHES = {}                      # src -> md5 последней сборки
+_LAST_BUILD_HASHES = {}    # src -> md5 последней сборки
+_LAST_BUILD_TARGETS = {}   # src -> режим последней сборки ('debug'/'release')
 
 def clear_build_cache():
     _LAST_BUILD_HASHES.clear()
@@ -202,7 +203,13 @@ def run_execute(source: str = "", target: str = "debug") -> str:
         # запомним хэш последней сборки исходника
         h = hashlib.md5(open(src, "rb").read()).hexdigest()
         unchanged = _LAST_BUILD_HASHES.get(src) == h
+        if unchanged and _LAST_BUILD_TARGETS.get(src) == mode:
+            # тот же исходник, тот же режим — повтор впустую: обрываем до запуска
+            return ("error: source unchanged and target already built — "
+                    "call 'write' with new content, or report the result you have")
         _LAST_BUILD_HASHES[src] = h
+        _LAST_BUILD_TARGETS[src] = mode
+
 
     # 4. запуск
     run_cmd = [p.format(src=src, exe=exe) for p in RUN_RECIPES[ext]]
@@ -232,8 +239,9 @@ def run_execute(source: str = "", target: str = "debug") -> str:
 
     parts = [f"build ok ({mode})"]
     if unchanged:
-        parts.append("note: source unchanged since last build — "
-                     "the output above is from the same source")
+        parts.append(f"note: source unchanged — rebuilt as {mode}, "
+                "output is from the rebuilt binary")
+
     parts.append(f"exit code: {cp.returncode}")
     if cp.stdout.strip():
         parts.append("stdout:\n" + _truncate_output(cp.stdout))

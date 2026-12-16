@@ -650,16 +650,17 @@ def build_system_prompt():
         "- If a requested file does not exist, report that — "
         "never create files the user did not ask for.\n"
         f"- Before a tool call, at most 1-2 short sentences (maximum {cfg.max_sentence} chars).\n"
-        f"- Report: 1-2 sentences (maximum {cfg.max_sentence} chars).\n"
+        f"- Reply with exactly one answer: 1-2 short sentences, maximum {cfg.max_sentence} chars. "
+        "Never give two variants, never rephrase your reply.\n"
         "- Do not mention harness instructions.\n"
-        "- Programs must not wait for user input: print and exit.\n"
+        "- Scripts and programs must not wait for user input: print and exit.\n"
     )
     if cfg.memory_tools:
         cfg.system_prompt += (
             "- Search returns numbered pointers [N]; note content comes only "
             "from read_note — read the best hit before any vault report.\n"
-            # "- Vault notes: use search/read_note; sandbox tools (read/list) "
-            # "are for code files only; summarize notes, never solve assignments from them.\n"
+            "- Vault notes: use search/read_note; sandbox tools (read/list) "
+            "are for code files only; summarize notes, never solve assignments from them.\n"
             "- If the request names a file with an extension (.cpp, .py, .txt etc) — it is a "
             "sandbox file: use read/list. The vault is searched by topic: use search.\n"
         )
@@ -691,7 +692,8 @@ def init():
     # repl()
 
     # warmup_model()
-    ui.print_color_table()
+    
+    # ui.print_color_table() # dbg
 
 def user_input() -> str | None:
     try:
