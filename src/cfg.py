@@ -19,7 +19,7 @@ class Cfg:
         self.memory_tools         = True   # тулы базы знаний (search/read_note/write_note)
         self.memory_script        = "memory/mcp_server.py"  # относительно src/ (рядом с ph.py)
         self.memory_vault         = "vaults/test"           # относительно cwd запуска (корень репо)
-        self.memory_out           = None   # выходной vault для write_note
+        self.memory_out           = "vaults/session_temp"   # выходной vault для write_note
 
         self.timeouts = {
             "run":                10,    # запуск программы

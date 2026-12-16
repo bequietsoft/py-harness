@@ -7,16 +7,16 @@ from cfg import cfg
 _ANSI = True # sys.stdout.isatty() # гасить ANSI, когда stdout не терминал
 
 class UI:
-    RST      = "\033[0m"        if _ANSI else ""
-    GRAY     = "\033[90m"       if _ANSI else ""
-    GREEN    = "\033[38;5;114m" if _ANSI else ""
-    SAND     = "\033[38;5;180m" if _ANSI else ""
-    ORANGE   = "\033[38;5;214m" if _ANSI else ""
-    YELLOW   = "\033[38;5;226m" if _ANSI else ""
-    ERR_CLR  = "\033[38;5;196m" if _ANSI else ""
-    BLUE     = "\033[38;5;33m"  if _ANSI else ""
-    BASH_CLR = "\033[38;5;120m" if _ANSI else ""
-    NOTE_CLR = "\033[38;5;139m" if _ANSI else ""
+    RST        = "\033[0m"        if _ANSI else ""
+    GRAY       = "\033[90m"       if _ANSI else ""
+    GREEN      = "\033[38;5;114m" if _ANSI else ""
+    SAND       = "\033[38;5;180m" if _ANSI else ""
+    ORANGE     = "\033[38;5;214m" if _ANSI else ""
+    YELLOW     = "\033[38;5;226m" if _ANSI else ""
+    ERR_CLR    = "\033[38;5;160m" if _ANSI else ""
+    BLUE       = "\033[38;5;33m"  if _ANSI else ""
+    BASH_CLR   = "\033[38;5;229m" if _ANSI else ""
+    MEMORY_CLR = "\033[38;5;139m" if _ANSI else ""
 
     def _say(self, text: str, color: str = "") -> None:
         print(f"{color}{text}{self.RST}" if color else text)
@@ -28,13 +28,14 @@ class UI:
     def wrn(self, text: str) -> None: self._say(text, self.YELLOW)
     def tst(self, text: str) -> None: self._say(text, self.BLUE)
     def mod(self, text: str) -> None: self._say(text, self.ORANGE)
-    def nte(self, text: str) -> None: self._say(text, self.NOTE_CLR)
+    def mem(self, text: str) -> None: self._say(text, self.MEMORY_CLR)
 
     def user(self, text: str) -> None:
         print(f"{self.GREEN}{cfg.user_tag} {text}{self.RST}")
 
     def _fmt_t(self, t: float) -> str:
         return f"{t:.2f}s" if t >= 1 else f"{t*1000:.0f}ms"
+    
     def stat(self, stats: dict, context_len: int = 0,
              t_gen: float = 0.0, t_tool: float = 0.0) -> None:
         if not stats.get("eval_count"):
@@ -92,7 +93,7 @@ class UI:
 
     def print_color_table(self):
         for i in range(256):
-            print(f"\033[38;5;{i}m{i:3d}\033[0m", end="")
+            print(f"\033[38;5;{i}m{i:3d}\033[0m", end="  ")
         print()
 
     # ────────────────────────────── ui - kitten ──────────────────────────────
