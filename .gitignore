@@ -228,5 +228,6 @@ __marimo__/
 *.log
 BACKLOG.md
 sandbox/
-vaults
+vaults/
 scripts/
+vaults/test/
