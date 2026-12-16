@@ -41,6 +41,7 @@ def search(query: str, top_k: int = 8) -> str:
     return "\n".join(
         f"[{i}] {h['path']} (score={h['score']:.1f})" for i, h in enumerate(hits, 1))
 
+
 # read_note helper
 def _note_outline(text: str) -> str:
     """Структура заметки деревом. Жирные подзаголовки **_..._**
@@ -75,6 +76,7 @@ def _note_outline(text: str) -> str:
         ancients = ancients[:depth - 1] + [has_next_sibling(i)]
     return "\n".join(lines)
 
+
 @mcp.tool
 def read_note(path: str) -> str:
     """Текст заметки по номеру из последнего search(), например path="1".
@@ -108,7 +110,6 @@ def read_note(path: str) -> str:
                 f"... (note truncated, {len(text)} chars total)\n"
                 f"outline of the remaining part:\n" + "\n".join(ol))
     return f"{header}\n{text}"
-
 
 
 @mcp.tool

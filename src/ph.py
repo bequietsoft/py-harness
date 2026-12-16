@@ -577,7 +577,7 @@ class Agent:
         self.trace:    list[dict] = []      # шаги текущей задачи: name/ok/target/error
         self.goals:    list = DEFAULT_GOALS
 
-    def step(self, pending: dict | None, calls: list[str]) -> Res:
+    def _step(self, pending: dict | None, calls: list[str]) -> Res:
         if pending:
             self.context.append(pending)
 
@@ -685,7 +685,7 @@ class Agent:
         budget = budget or task.budget or self.max_runs
 
         for run in range(budget + 1): # потолок вызовов модели: budget+1
-            res = self.step(self._pending, calls)
+            res = self._step(self._pending, calls)
             res.runs = run + 1
             self._pending = None
 

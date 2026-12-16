@@ -1,6 +1,8 @@
+import io
 import os
-import shutil
 import sys
+import shutil
+import contextlib
 
 from pathlib import Path
 
@@ -277,7 +279,6 @@ def test_goal_note_cited_repeat_read():
                                       "note: this note was already read (2x) — shortened re-show:\n..."}])
     assert ph._g_note_cited(ag, _FakeRes("Изучено: 02. Статическая память.md")) is None
 
-
 # ────────────────────────────── trim (по факту) ──────────────────────
 
 def _hist(n_tasks: int) -> list:
@@ -336,7 +337,39 @@ ALL_TESTS = [
 ]
 
 
-for t in ALL_TESTS:
-    t()
-    print(f"ok: {t.__name__}")
-print("passed")
+@contextlib.contextmanager
+def _muted():
+    """Гасит вывод теста: Python-принты и подпроцессы (g++, exe).
+    Вывод буферизуется — достаём его только при падении."""
+    sys.stdout.flush()
+    saved_fd = os.dup(1)
+    devnull = os.open(os.devnull, os.O_WRONLY)
+    os.dup2(devnull, 1)                    # подпроцессы пишут в fd 1 — туда же
+    real_stdout = sys.stdout
+    sys.stdout = io.StringIO()             # принты идут в буфер
+    try:
+        yield sys.stdout
+    finally:
+        os.dup2(saved_fd, 1)
+        os.close(saved_fd)
+        os.close(devnull)
+        sys.stdout = real_stdout
+
+def run_all():
+    failed = []
+    for t in ALL_TESTS:
+        with _muted() as buf:
+            try:
+                t()
+            except Exception as e:
+                failed.append((t.__name__,
+                               f"{type(e).__name__}: {e}\n--- вывод теста ---\n{buf.getvalue()}"))
+    print(f"{len(ALL_TESTS) - len(failed)}/{len(ALL_TESTS)} done")
+    if failed:
+        print("fails: " + ", ".join(n for n, _ in failed))
+        for name, err in failed:
+            print(f"\n[{name}]\n{err}")
+        sys.exit(1)                        # .sh не пойдёт в t2 на красных юнитах
+    print("passed")
+
+run_all()
