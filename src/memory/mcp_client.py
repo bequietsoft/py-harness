@@ -6,6 +6,9 @@ import sys
 import collections
 import threading
 
+from cfg import cfg
+from tools.base import register_tool
+
 
 class McpBridge:
     def __init__(self, script: str, root: str, out: str | None = None):
@@ -90,3 +93,37 @@ class McpBridge:
             ui.err("mcp server stderr:")
             for ln in self._errbuf:
                 ui.err(ln)
+
+
+def _script_path() -> str:
+    """cfg.memory_script задаётся от src/ ('memory/mcp_server.py' → src/memory/...),
+    как было в ph.py: dirname(ph.py) + script."""
+    script = cfg.memory_script
+    if not os.path.isabs(script):
+        src_dir = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+        # __file__ = .../src/memory/mcp_client.py → dirname → src/memory → dirname → src/
+        script = os.path.join(src_dir, script)
+    return script
+
+
+def _make_runner(bridge, name: str):
+    """Раннер MCP-тула: kwargs от петли собираются в словарь для bridge.call."""
+    return lambda **args: bridge.call(name, args)
+
+
+def connect() -> None:
+    """Поднимает bridge и регистрирует тула в реестре. Единственная дверь
+    плагина — ph.py зовёт только её."""
+    from cfg import cfg          # локальный импорт: cfg доступен после инициализации
+    if not cfg.memory_tools:
+        return
+    script = _script_path()
+    bridge = McpBridge(script, cfg.memory_vault, cfg.memory_out)
+    for name, spec in bridge.tools.items():
+        register_tool(
+            name,
+            spec.get("description", ""),
+            spec.get("inputSchema", {"type": "object", "properties": {}}),
+            _make_runner(bridge, name),
+            vault=True,
+        )

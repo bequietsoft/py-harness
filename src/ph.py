@@ -4,8 +4,8 @@ import shutil
 import subprocess
 import sys
 import time
-import re
-import hashlib
+# import re
+# import hashlib
 import requests
 import argparse
 
@@ -14,298 +14,13 @@ from typing import Callable
 
 from cfg import cfg
 from ui import ui
-from goals import (Goal, DEFAULT_GOALS, _goals_from_postchecks, _g_note_cited)
 
-# ────────────────────────────── tools ───────────────────────────────
-
-BUILD_RECIPES = {
-    "debug":   ["g++", "-std=c++17", "-O0", "-g"],
-    "release": ["g++", "-std=c++17", "-O2"],
-}
-RUN_RECIPES = {
-    ".cpp": ["{exe}"],
-    ".py":  ["python", "{src}"],
-}
-PICK_ENTRY_KNOWN_EXT = {".cpp", ".py"}
-LIST_HIDDEN_ARTIFACTS = {".exe", ".o", ".obj", ".out"}
-
-def resolve_path(target: str) -> str:
-    target = (target or "").replace("\\", "/").strip("/")
-    parts = [p for p in target.split("/") if p not in ("", ".")]
-    if not parts:
-        raise ValueError("target must be a file path")
-    if ".." in parts:
-        raise ValueError(f"path '{target}' escapes sandbox. "
-                         f"Files live inside '{cfg.home}/' only.")
-    if parts[0] == cfg.home:
-        parts = parts[1:]
-    return os.path.join(cfg.home, *parts)
-
-def sandboxed(fn: Callable) -> Callable:
-    """Перехватывает ошибки ранеров и возвращает их в отчёт-формате модели.
-    TypeError/AttributeError — баги кода: пробрасываем, не маскируем."""
-    def wrapper(*args, **kwargs):
-        try:
-            return fn(*args, **kwargs)
-        except ValueError as e:             # resolve_path: выход из песочницы
-            return f"error: {e}"
-        except (TypeError, AttributeError) as e:
-            raise                           # баг кода — не прятать
-        except Exception as e:              # open, os.remove, subprocess — страховка
-            return f"error: runner failure: {type(e).__name__}: {e}"
-    return wrapper
-
-@sandboxed
-def run_write(target: str, content: str = "") -> str:
-    global LAST_WRITTEN
-    path = resolve_path(target)
-    os.makedirs(os.path.dirname(path) or cfg.home, exist_ok=True)
-    if os.path.isfile(path):
-        with open(path, encoding="utf-8") as f:
-            if f.read() == content: return (
-                f"error: content of '{target}' is identical to the "
-                "existing file — nothing changed."
-            )
-    with open(path, "w", encoding="utf-8") as f:
-        f.write(content)
-    ext = os.path.splitext(path)[1].lower()
-
-    rel = os.path.relpath(path, cfg.home).replace(os.sep, "/")
-    hint = (f" (hint: call execute(source='{rel}') to build and run)"
-            if ext in RUN_RECIPES else "")
-    
-    return (f"saved file '{path}' size=({os.path.getsize(path)} bytes)" + hint)
-
-@sandboxed
-def run_read(target: str) -> str:
-    path = resolve_path(target)
-    if not os.path.isfile(path): return (
-        f"error: file '{path}' not found. "
-        f"Call 'list' to see what files exist in '{cfg.home}/'."
-    )
-    with open(path, encoding="utf-8") as f:
-        return f"file '{path}' content:\n{f.read()}"
-
-# TODO - добавить структуру папки, с размерами файлов и хэшами
-@sandboxed
-def run_list(target: str = "") -> str:
-    entries = []
-    for root, dirs, files in os.walk(cfg.home):
-        dirs[:] = [d for d in dirs if d not in (".git", "__pycache__")]
-        for name in files:
-            if os.path.splitext(name)[1].lower() in LIST_HIDDEN_ARTIFACTS:
-                continue
-            full = os.path.join(root, name)
-            rel = os.path.relpath(full, cfg.home).replace("\\", "/")
-            entries.append(f"{rel} ({os.path.getsize(full)} B)")
-    if not entries:
-        return f"directory '{cfg.home}/' is empty."
-    return f"directory '{cfg.home}/' contains files: " \
-           + "\n".join(sorted(entries))
-
-
-# _filter_compiler_output helper
-def _is_err_line(ln: str) -> bool:
-    """Строка с ошибкой компиляции. Регистронезависимо: g++ пишет
-    'error:' всегда в нижнем регистре, но страховка бесплатна."""
-    low = ln.lower()
-    return "error:" in low or "undefined reference" in low
-
-# run_execute helper
-def _filter_compiler_output(stderr: str, limit: int = 10) -> str:
-    """Оставляем строки ошибок и до 2 строк контекста под каждой
-    (исходная строка кода и каретка '^'). Не опирается на формат путей —
-    работает одинаково на Windows и POSIX. splitlines() съедает и \\n, и \\r\\n."""
-    lines = stderr.splitlines()
-    keep: list[str] = []
-    i = 0
-    while i < len(lines):
-        if _is_err_line(lines[i]):
-            keep.append(lines[i])
-            i += 1
-            for _ in range(2):              # исходник + каретка под ошибкой
-                if (i < len(lines) and lines[i].strip()
-                        and not _is_err_line(lines[i])):
-                    keep.append(lines[i])
-                    i += 1
-                else:
-                    break
-        else:
-            i += 1                          # строки вне блоков ошибок — мимо
-    if not keep:                            # ошибка без опознаваемых строк:
-        keep = lines[-5:]                   # ошибка почти всегда в конце
-    keep = keep[:limit]
-    if len(keep) < len(lines):
-        keep.append("... (compiler output truncated — "
-                    "fix the errors and call execute again)")
-    return "\n".join(keep)
-
-# run_execute helper
-def _truncate_output(stdout: str, limit: int = 20) -> str:
-    lines = stdout.splitlines()
-    if len(lines) > limit:
-        return "\n".join(lines[:limit]) + "\n... (output truncated)"
-    return stdout
-
-# run_execute helper
-def _exe_path(src: str) -> str:
-    """Путь к бинарю для исходника src: с '.exe' на Windows,
-    без суффикса на POSIX (конвенция gcc/clang).
-    Единственное место, где эта платформенная разница задана."""
-    return os.path.splitext(src)[0] + (".exe" if os.name == "nt" else "")
-
-_LAST_BUILD_HASHES = {}
-@sandboxed
-def run_execute(source: str = "", target: str = "debug") -> str:
-    # 1. исходник обязателен и внутри песочницы
-    if not (source or "").strip():
-        return ("error: execute needs the source file: "
-                "execute(source='helloworld.cpp', target='debug')")
-    ext = os.path.splitext(source)[1].lower()
-    if ext not in RUN_RECIPES:
-        return (f"error: cannot execute '{source}' — "
-                f"supported: {', '.join(sorted(RUN_RECIPES))}")
-    src = resolve_path(source)
-    if not os.path.isfile(src):
-        return (f"error: source '{source}' not found — "
-                "call 'write' first, or 'list' to see existing files")
-
-    # 2. режим сборки
-    mode = (target or "debug").strip().lower() or "debug"
-    if mode not in BUILD_RECIPES:
-        return (f"error: unknown build mode '{target}' — use 'debug' or 'release'")
-
-    exe = _exe_path(src)
-    unchanged = False  
-
-    # 3. сборка — только компилируемые исходники; скрипты (.py) идут как есть
-    if ext != ".py":
-        cmd = BUILD_RECIPES[mode] + [src, "-o", exe]
-        ui.cmd(f"cmd: {cmd}")
-        cp = subprocess.run(cmd, capture_output=True, text=True,
-                            encoding="utf-8", errors="replace",
-                            timeout=cfg.timeouts["build"],
-                            stdin=subprocess.DEVNULL)
-        if cp.returncode != 0:
-            return f"error: build failed ({mode})\n{_filter_compiler_output(cp.stderr)}"
-        
-        # запомним хэш последней сборки исходника
-        h = hashlib.md5(open(src, "rb").read()).hexdigest()
-        unchanged = _LAST_BUILD_HASHES.get(src) == h
-        _LAST_BUILD_HASHES[src] = h
-
-    # 4. запуск
-    run_cmd = [p.format(src=src, exe=exe) for p in RUN_RECIPES[ext]]
-    ui.cmd(f"cmd: {run_cmd}")
-    try:
-        cp = subprocess.run(run_cmd, capture_output=True, text=True,
-                            encoding="utf-8", errors="replace",
-                            timeout=cfg.timeouts["run"],
-                            stdin=subprocess.DEVNULL)
-    except subprocess.TimeoutExpired as e:
-        out = e.stdout or ""
-        if isinstance(out, bytes):
-            out = out.decode("utf-8", "replace")
-        return (f"error: program timed out after {cfg.timeouts["run"]}s — likely waits "
-                "for user input or loops forever; programs must not require "
-                "interactive input\n"
-                f"stdout tail:\n{_truncate_output(out, limit=5)}")
-
-    # 5. сборка отчёта
-    reads_stdin = False                     # не прочитали — программа чистая, note не нужен
-    try:
-        STDIN_RE = re.compile(r"cin\s*>>|getline|scanf|fgets|\binput\s*\(")
-        with open(src, encoding="utf-8", errors="replace") as f:
-            reads_stdin = bool(STDIN_RE.search(f.read()))
-    except OSError:
-        pass
-
-    parts = [f"build ok ({mode})"]
-    if unchanged:
-        parts.append("note: source unchanged since last build — "
-                     "the output above is from the same source")
-    parts.append(f"exit code: {cp.returncode}")
-    if cp.stdout.strip():
-        parts.append("stdout:\n" + _truncate_output(cp.stdout))
-    if cp.stderr.strip():
-        parts.append("stderr:\n" + _truncate_output(cp.stderr))
-    if reads_stdin:
-        parts.append("note: stdin is empty — reads return EOF/empty; "
-                     "that is expected, not a bug")
-    return "\n".join(parts)
-
-@sandboxed
-def run_delete(target: str) -> str:
-    path = resolve_path(target)
-    if not os.path.isfile(path):
-        return (f"error: file not found: {path}. "
-            f"Call 'list' to see what files exist in '{cfg.home}/'.")
-    os.remove(path)
-    return f"deleted: {path}"
-
-RUNNERS: dict[str, Callable] = {
-    name: sandboxed(fn) for name, fn in {
-        "write":   run_write,
-        "read":    run_read,
-        "list":    run_list,
-        "execute": run_execute,
-        "delete":  run_delete,
-    }.items()
-}
-
-TOOL_SPECS = {
-    "write": {
-        "hint": "create or overwrite a file",
-        "params": {
-            "type": "object",
-            "properties": {
-                "target":  {"type": "string", "description": "file path"},
-                "content": {"type": "string", "description": "full file content"},
-            },
-            "required": ["target", "content"],
-        },
-    },
-
-    "read":    {"hint": "read a file",
-                "params": {"type": "object",
-                           "properties": {"target": {"type": "string"}},
-                           "required": ["target"]}
-    },
-
-    # TODO - превратить в list target ?
-    "list":    {"hint": "list files",
-                "params": {"type": "object", "properties": {}}
-    },
-
-    "delete":  {"hint": "delete a file",
-                "params": {"type": "object",
-                           "properties": {"target": {"type": "string"}},
-                           "required": ["target"]}
-    },
-
-    "execute": {
-        "hint": ("build and run a program: give the source file; "
-                "target is the build mode ('debug' or 'release')"),
-        "params": {
-            "type": "object",
-            "properties": {
-                "source": {"type": "string",
-                        "description": "path to the source file, e.g. 'helloworld.cpp'"},
-                "target": {"type": "string", "enum": ["debug", "release"],
-                        "description": "build mode, default 'debug'"},
-            },
-            "required": ["source"],
-        },
-    },
-}
-
-def make_tools() -> list[dict]:
-    return [{"type": "function",
-             "function": {"name": n, "description": s["hint"], "parameters": s["params"]}}
-             for n, s in TOOL_SPECS.items()]
-
-
-
+# фасад для тестов: они дергают эти имена через ph.*
+from goals import Goal, DEFAULT_GOALS, _goals_from_postchecks, _g_note_cited
+from tools.base import RUNNERS, TOOL_SPECS, VAULT_TOOLS, make_tools
+from tools.files import (run_write, run_read, run_list, run_delete, run_execute, 
+                         clear_build_cache, _exe_path)
+from memory.mcp_client import connect as connect_memory
 
 # ────────────────────────────── model ───────────────────────────────
 
@@ -494,19 +209,19 @@ class Agent:
             tool_report = fn(**args) if fn else \
                 f"error: no runner for tool '{last_tool_call['name']}'"
         except TypeError as e:
+            # TODO bug - из try оставить только fn(**args) без ловли TypeError
             tool_report = f"error: bad arguments for '{last_tool_call['name']}': {e}"
         t_tool = time.perf_counter() - t1
 
         ok = not tool_report.lower().startswith("error")
-        # self.trace.append({
-        #     "name": last_tool_call["name"], "ok": ok,
-        #     "target": last_tool_call["args"].get("target", ""),
-        #     "error": "" if ok else tool_report.splitlines()[0],
-        # })
-        VAULT_TOOLS = {"search", "read_note", "write_note"}
+
         entry = {
             "name":   last_tool_call["name"], 
-            "target": last_tool_call["args"].get("target", ""),
+            "target": last_tool_call["args"].get("target") 
+                or last_tool_call["args"].get("source", ""), 
+                # TODO — target, а если его нет (read/write с target, execute с source), fallback на source.
+                # плохо - разделить на разные своства ?
+
             "error":  "" if ok else tool_report.splitlines()[0],
             "ok":     ok,
         }
@@ -517,10 +232,14 @@ class Agent:
         ui.stat(out["stats"], len(self.context), t_gen=t_gen, t_tool=t_tool)
 
         
-        if last_tool_call["name"] in VAULT_TOOLS:
-            ui.nte(tool_report)
+        if ok:
+            if last_tool_call["name"] in VAULT_TOOLS:
+                ui.mem(tool_report)          # успешный отчёт vault-тула — цвет memory
+            else:
+                ui.tool_report(last_tool_call["name"], tool_report)
         else:
-            ui.tool_report(last_tool_call['name'], tool_report)
+            ui.err(tool_report)              # любая ошибка — цвет ошибки, без исключений
+
 
         return Res(
             done=False, content=out["content"], calls=calls, raw=out,
@@ -560,8 +279,7 @@ class Agent:
             # решение: цели 'done' проверяются на нём же, без нового хода
             solved = sum(1 for e in self.trace
                          if e["ok"] and e["name"] != "message")
-            if res.tool and not res.tool_report.startswith("error") \
-               and solved >= budget:
+            if res.tool and self.trace[-1]["ok"] and solved >= budget:
                 res.done = True
 
             fails = []
@@ -623,29 +341,13 @@ class Agent:
         return history
 
 
-
 # ────────────────────────────── memory ─────────────────────────────
 
+# _mcp_runner остаётся в ph.py (переедет в mcp_client позже, при Ф5 — не сейчас).
 def _mcp_runner(name: str) -> Callable:
     def run(**kwargs):
         return cfg.mcp.call(name, kwargs)
     return run
-
-def connect_memory() -> None:
-    """Подключает тула базы знаний: bridge как процесс, спеки — в TOOL_SPECS/RUNNERS."""
-    if not cfg.memory_tools:
-        return
-    from memory.mcp_client import McpBridge
-    script = os.path.join(os.path.dirname(os.path.abspath(__file__)), cfg.memory_script)
-    cfg.mcp = McpBridge(script, cfg.memory_vault, cfg.memory_out)
-    for name, spec in cfg.mcp.tools.items():
-        TOOL_SPECS[name] = {"hint": spec.get("description", ""),
-                            "params": spec.get("inputSchema",
-                                               {"type": "object", "properties": {}})}
-        RUNNERS[name] = _mcp_runner(name)
-    ui.hrn(f"MCP tools: {', '.join(TOOL_SPECS)}")
-
-
 
 # ────────────────────────────── harness ─────────────────────────────
 
@@ -845,7 +547,7 @@ def clear_sandbox():
     if not cfg.startup_actions["clear_sandbox"]: return
     shutil.rmtree(cfg.home, ignore_errors=True)
     os.makedirs(cfg.home, exist_ok=True)
-    _LAST_BUILD_HASHES.clear()
+    clear_build_cache()
     # ui.hrn("clear sandbox")
 
 def show_config():
@@ -976,9 +678,20 @@ def init():
     show_backend()
     build_system_prompt()
     show_system_prompt()
+
+    # По тулам-плагинам разделение такое:
+    # tools/base.py     — «могу принять тул в реестр»          (никого не импортирует, кроме cfg)
+    # tools/files.py    — «вот мои тула: write, read, ...»     (register_tool при импорте)
+    # memory/mcp_client — «вот мои тула: search, read_note...» (register_tool в connect())
+    # ph.py             — «connect_memory()» — одна строка, ноль деталей
+
+    # connect_files()
     connect_memory()
+    # build_agent()
+    # repl()
+
     # warmup_model()
-    # ui.print_color_table()
+    ui.print_color_table()
 
 def user_input() -> str | None:
     try:
@@ -990,6 +703,8 @@ def user_input() -> str | None:
     if not text or text.lower() in cfg.exit_commands:
         return None
     return text
+
+
 
 # main loop
 def main():
