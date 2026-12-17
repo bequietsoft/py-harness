@@ -22,39 +22,16 @@ from memory.mcp_client import connect as connect_memory
 from tools.tocr import HarnessRunner
 
 
-# ────────────────────────────── harness ─────────────────────────────
+_REPO_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
-PROMPTS_SHORTCUTS = {
-    "q0": "hi",
-    "q1": "make helloworld.cpp and run",
-    "q2": "add some functionality",
-    "q3": "создай файл helloworld.cpp, скомпилируй и запусти",
-    "q4": "добавь в helloworld.cpp вывод второй строки",
-    "w0": "что в файле ../README.md?",
-    "w1": "создай README.md",
-    "w2": "Show all files in current dir",
-    "w4": "удали README.md",
-    "w5": "прочитай файл notes.txt",   # не существует: not found → list → пусто → message
-    "w6": "удали absent.cpp",          # not found → list → message
-    "e00": "найди в базе знаний заметку про динамическую память",
-    "e01": "что такое динамическая память?",
-    "e10": "найди информацию о статической памяти",
-    "e11": "статическая память это что такое?",
-    "e20": "прочитай заметку notes.txt",
-}
-def shortcuts(i: str) -> str:
-    if i in PROMPTS_SHORTCUTS:
-        ui.user(PROMPTS_SHORTCUTS[i])
-        return PROMPTS_SHORTCUTS[i]
-    return i
+# ─────────────────────────── shortcuts ───────────────────────────
+def load_shortcuts() -> tuple[dict, dict]:
+    path = os.path.join(_REPO_ROOT, "data", "shortcuts.json")
+    with open(path, encoding="utf-8") as f:
+        data = json.load(f)
+    return data.get("prompts", {}), data.get("tests", {})
+PROMPTS_SHORTCUTS, TESTS_SHORTCUTS = load_shortcuts()
 
-TESTS = {
-    "t0": ["q0", "q1"],
-    "t1": ["w0", "q3", "w1", "w0"],
-    "t2": ["q0", "q1", "q2", "q3", "w5", "w6"],
-    "t3": ["w2", "q1", "w4", "q2", "w5", "w6"],   # длинный прогон: репар-пути + нагрузка на trim
-    "t4": ["q1", "w2", "q4"],                     # правка существующего файла
-}
 
 HELLO_SRC = ('#include <iostream>\n'
              'int main() { std::cout << "Hello, World!" << std::endl; }')
@@ -150,16 +127,16 @@ TESTS_POSTCHECKS = {
 }
 
 def _run_test(test_name: str) -> bool:
-    if test_name not in TESTS:
+    if test_name not in TESTS_SHORTCUTS:
         ui.err(f"error: unknown test '{test_name}' "
-               f"(available: {', '.join(TESTS)})")
+               f"(available: {', '.join(TESTS_SHORTCUTS)})")
         return False
 
     clear_sandbox()
-    ui.tst(f"test {test_name}: {len(TESTS[test_name])} steps")
+    ui.tst(f"test {test_name}: {len(TESTS_SHORTCUTS[test_name])} steps")
     agent = Agent()             # свежий контекст
 
-    for step, key in enumerate(TESTS[test_name]):
+    for step, key in enumerate(TESTS_SHORTCUTS[test_name]):
         text = PROMPTS_SHORTCUTS.get(key, key)
         ui.tst(f"step [{key}] start")
         ui.user(text)

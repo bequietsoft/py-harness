@@ -42,7 +42,7 @@
       (tools.files, tools.memory через mcp_client, shortcuts, goals)
       TODO - перенести try в agent.handle в main()
 + Ф6. try бэкенд-ошибок перенесён из main() в agent.handle
-- Ф7. shortcuts как данные (shortcuts.json); REPL читает словарь
++ Ф7. shortcuts как данные (shortcuts.json); REPL читает словарь
 - Ф8. (отложено) Backend-интерфейс модели — при втором бэкенде
 + Правило: один шаг = один коммит, ./tests/run_test_tools.sh зелёный до и после
 - Долг: переименовать _sbx_* в публичные имена тестов после Ф2
