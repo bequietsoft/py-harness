@@ -1,0 +1,35 @@
+# R: программа выводит в консоль "Hello world!"
+tocr:
+  id: hello-world
+  result:
+    type: process
+    cmd: "python main.py"
+    expect:
+      stdout_exact: "Hello world!"
+      returncode: 0
+  weights:
+    hours: 1500      # цена инженерного часа, руб.
+    tokens: 0.002    # цена одного токена, руб.
+  cards:
+    - id: cached-template
+      objects: [read_note, write]
+      connection: [read_note -> write -> check]
+      mass: { hours: 0.1, tokens: 0 }
+      complexity: constant
+      exec:
+        - "printf 'print(\"Hello world!\")' > main.py"
+    - id: direct-generate
+      objects: [llm_call, write]
+      connection: [llm_call -> write -> check]
+      mass: { hours: 1.0, tokens: 1200 }
+      complexity: constant
+      exec:
+        - "printf 'x = \"Hello world!\"\\nprint(x)' > main.py"
+    - id: fix-loop
+      objects: [llm_call, write, compile, run]
+      connection: [llm_call -> write -> compile -> run -> check]
+      mass: { hours: 2.0, tokens: 4800 }
+      complexity: linear        # f(n)=n: каждая итерация петли входит в E в квадрате
+      exec:
+        - "printf 'print(\"HELLO WORLD!!\")' > main.py"   # моделируем неудачную итерацию
+        - "printf 'print(\"Hello world!\")' > main.py"    # фикс-итерация

@@ -1,0 +1,21 @@
+# R: система A узнаёт об изменении в системе B за <= 5 с, без дублей
+# (карты planning-only: exec не задан, MVP исполняет только процессные R)
+tocr:
+  id: event-sync
+  result:
+    type: text          # MVP: проверка R для этой карты — вне subprocess-адаптера
+    expect:
+      note: "p95 доставки <= 5 c, дублей = 0"
+  weights:
+    hours: 1500
+  cards:
+    - id: polling-script
+      objects: [stdlib_http_client, cron]
+      connection: [cron -> poll -> apply -> check]
+      mass: { hours: 5 }              # ~7500 руб.
+      complexity: linear              # рост нагрузки бьёт по опросу
+    - id: message-broker
+      objects: [broker, consumer, dlq]
+      connection: [event -> broker -> consumer -> check]
+      mass: { hours: 40 }             # ~60000 руб.
+      complexity: constant            # стоимость доставки не зависит от n

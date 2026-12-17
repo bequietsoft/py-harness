@@ -231,3 +231,5 @@ sandbox/
 vaults/
 scripts/
 vaults/test/
+tocr-mvp/main.py
+tocr-mvp/**/__pycache__/
