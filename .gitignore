@@ -226,7 +226,6 @@ __marimo__/
 .*
 *.chat.md
 *.log
-BACKLOG.md
 sandbox/
 vaults/
 scripts/
