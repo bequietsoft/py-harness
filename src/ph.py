@@ -32,6 +32,11 @@ def load_shortcuts() -> tuple[dict, dict]:
     return data.get("prompts", {}), data.get("tests", {})
 PROMPTS_SHORTCUTS, TESTS_SHORTCUTS = load_shortcuts()
 
+def shortcuts(i: str) -> str:
+    if i in PROMPTS_SHORTCUTS:
+        ui.user(PROMPTS_SHORTCUTS[i])
+        return PROMPTS_SHORTCUTS[i]
+    return i
 
 HELLO_SRC = ('#include <iostream>\n'
              'int main() { std::cout << "Hello, World!" << std::endl; }')
@@ -161,7 +166,7 @@ def _run_test(test_name: str) -> bool:
 
 def tests():
     if not cfg.args.test: return
-    test_names = list(TESTS) if cfg.args.test == "all" else [cfg.args.test]
+    test_names = list(TESTS_SHORTCUTS) if cfg.args.test == "all" else [cfg.args.test]
     results = { name: _run_test(name) for name in test_names }
     for name, ok in results.items():
         ui.tst(f"{name}: {'passed' if ok else 'FAILED'}")
