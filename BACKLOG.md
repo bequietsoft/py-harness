@@ -25,12 +25,13 @@
 + Ф2. src/tools/: base.py (регистр, @tool, sandboxed, resolve_path) + files.py
       (write/read/list/delete/execute); VAULT_TOOLS → свойство тула; зелёные
 + Ф3. src/model.py: trim, stream_chat, _stream_read, _normal, _LAST_PROMPT; tocr-мост в src/tools/tocr (пути parents[2]) → состояние модуля model; зелёные 21/21
-- Ф4. src/agent.py: Agent/Res/Task/_sweep из ph.py; ph.py = фасад + CLI
++ Ф4. src/agent.py: Agent/Res/Task/_sweep из ph.py; ph.py = фасад + CLI
       (проверить существующий src/agent.py — мёртвый? удалить)
 - Ф5. connect_* API: единая точка подключения плагинов в main
       (tools.files, tools.memory через mcp_client, shortcuts, goals)
-- Ф6. shortcuts как данные (shortcuts.json); REPL читает словарь
-- Ф7. (отложено) Backend-интерфейс модели — при втором бэкенде
+- Ф6. TODO - перенести try в agent.handle в main()
+- Ф7. shortcuts как данные (shortcuts.json); REPL читает словарь
+- Ф8. (отложено) Backend-интерфейс модели — при втором бэкенде
 + Правило: один шаг = один коммит, ./tests/run_test_tools.sh зелёный до и после
 - Долг: переименовать _sbx_* в публичные имена тестов после Ф2
 - Упорядочить тестирование (одна точка входа, шаги из бэклога в выводе)
@@ -93,4 +94,4 @@
 + Прогрев модели (warmup)
 + Трасса размышлений (agent-trace)
 + Структура проекта в system prompt для всей петли
-- Рефакторинг — подключение фич в init (= Рефакторинг #1 выше)
++ Рефакторинг — подключение фич в init (= Рефакторинг #1 выше)

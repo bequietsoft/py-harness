@@ -37,7 +37,7 @@ class UI:
         return f"{t:.2f}s" if t >= 1 else f"{t*1000:.0f}ms"
     
     def stat(self, stats: dict, context_len: int = 0,
-             t_gen: float = 0.0, t_tool: float = 0.0) -> None:
+             gen_time: float = 0.0, tool_time: float = 0.0) -> None:
         if not stats.get("eval_count"):
             return
         gen_s = stats["eval_duration"] / 1e9
@@ -54,10 +54,10 @@ class UI:
 
         if context_len:
             parts.append(f"msgs: {context_len}")
-        if t_gen:
-            parts.append(f"t_gen {self._fmt_t(t_gen)}")
-        if t_tool:
-            parts.append(f"t_tool {self._fmt_t(t_tool)}")
+        if gen_time:
+            parts.append(f"gt {self._fmt_t(gen_time)}")
+        if tool_time:
+            parts.append(f"tt {self._fmt_t(tool_time)}")
         self.raw(" | ".join(parts))
 
     def rst(self) -> None: print(f"{ui.RST}", end="", flush=True)
