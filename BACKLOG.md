@@ -33,6 +33,7 @@
 - Ф7. (отложено) Backend-интерфейс модели — при втором бэкенде
 + Правило: один шаг = один коммит, ./tests/run_test_tools.sh зелёный до и после
 - Долг: переименовать _sbx_* в публичные имена тестов после Ф2
+- Упорядочить тестирование (одна точка входа, шаги из бэклога в выводе)
 
 ### Ф0-замечание: публичное API ph.py (заморозка)
 - тула: run_write, run_read, run_list, run_delete, run_execute; clear_sandbox
@@ -50,20 +51,39 @@
 + CLI: rank / crossover / run / audit; карточки examples/hello.yaml, sync.yaml
 + Эталон воспроизведён на реальной лабе: rank 150/1502.4/3e9 (n=1000),
   crossover n*=2.831, свёртка останавливается на первой карте; test_hello.py зелёный
-- ФT1. HarnessRunner: адаптер тулов py-harness (write/compile/run) под
-      интерфейс call/check; подключение в Рефакторинг #1 Ф5 (connect_*)
++ ФТ1 HarnessRunner — мост тулов py-harness под Runner
+      + адаптер: exec_card + check, двойной контракт execute (source: собрать
+      и запустить исходник; cmd: готовая shell-команда), subprocess-резерв
+      + песочница по умолчанию: без cwd -> tempfile.mkdtemp, cleanup() в
+      finally, правило 'кто создал — тот и убрал'
+      + hello-harness.yaml: TOCR-карты на тулах py-harness (direct + fix-loop)
+      + test_tocr.py: свёртка на первой карте, KeyError как контракт,
+      parse_report, очистка песочниц в finally
+      + run_test_tocr.sh: инвариант no sandbox leak (счётчик до/после)
+      + python src/tocr_harness.py зелёная
++ ФT3 (частично). Подмена python3 → sys.executable: сделана в адаптере
+      (HarnessRunner._run_local); в ядре runner.py ещё TODO
 - ФT2. Предупреждение «mass-ключ без веса» (молчаливая нормализация маскирует опечатку)
-- ФT3. Подмена python3 → sys.executable в subprocess-адаптере (портативность win/linux)
 - ФT4. precondition для a priori-карт (file_exists) — пропуск без запуска
 - ФT5. Свёртка агента: tocr rank перед прогоном задачи (hello world на lfm3:1.7b)
-- (отложено) автосинтез карт, UI, БД — вторая итерация
+- ФT6. Телеметрия массы: HarnessRunner собирает фактическую стоимость
+      прогона карты (шаги, время, tool-отчёты, LLM eval_count) → mass_auto
+- ФT7. Оценка f(n) по измерениям: два прогона при n1/n2 → класс роста
++ Правило: пользователь задаёт только R — mass и f(n) измеряются системой
+  (ФT6/ФT7); числа в YAML-примерах — эталон-приоры для тестов, не вход
++ ФT8. Песочница по умолчанию: HarnessRunner без cwd → tempfile.mkdtemp,
+      cleanup() в finally; флаг --keep и вывод пути sandbox для отладки;
+      .gitignore для опциональной проектной песочницы
 + Правило: один шаг = один коммит (как в Рефакторинге #1)
+- (отложено) автосинтез карт, UI, БД — вторая итерация
+
 
 ## Техдолг (не обязательное, можно в любой момент)
 - Оформить вывод в консоль (черный фон — салатовые символы)
 - Прощание на языке чата
 - Самолечение stray '\' (реализация после LSP)
 - Тул редактирование (edit)
+- Тул оболочка (shell) - (whitelist/таймаут/sandbox) как отдельная сущность с массой; не смешивать с execute
 
 ## Крупный план
 + Базовый агентский цикл (agent-handle-step-finish)

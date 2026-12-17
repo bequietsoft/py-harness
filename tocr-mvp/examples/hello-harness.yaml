@@ -1,0 +1,47 @@
+# hello-harness.yaml — TOCR-карты на тулах py-harness (ФТ1)
+tocr:
+  id: hello-world-harness
+  result:
+    type: process
+    cmd: helloworld.cpp
+    expect:
+      stdout_contains: "Hello"
+  weights:
+    hours: 1500      # цена инженерного часа, руб.
+    tokens: 0.002    # цена одного токена, руб.
+  cards:
+    - id: harness-direct
+      objects: [write, execute]
+      connection: [write -> execute -> check]
+      mass: { hours: 1.0, tokens: 0 }
+      complexity: constant
+      exec:
+        - tool: write
+          args:
+            path: helloworld.cpp
+            content: |
+              #include <iostream>
+              int main() { std::cout << "Hello, World!" << std::endl; }
+        - tool: execute
+          args: { source: helloworld.cpp }
+
+    - id: harness-fix-loop
+      objects: [write, execute]
+      connection: [write -> fix-write -> execute -> check]
+      mass: { hours: 2.0, tokens: 0 }
+      complexity: linear        # f(n)=n: итерация петли входит в E в квадрате
+      exec:
+        - tool: write
+          args:
+            path: helloworld.cpp
+            content: |
+              #include <iostream>
+              int main() { std::cout << "Hello" << std::endl; }
+        - tool: write
+          args:
+            path: helloworld.cpp
+            content: |
+              #include <iostream>
+              int main() { std::cout << "Hello, World!" << std::endl; }
+        - tool: execute
+          args: { source: helloworld.cpp }

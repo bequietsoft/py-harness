@@ -21,6 +21,7 @@ from tools.base import RUNNERS, TOOL_SPECS, VAULT_TOOLS, make_tools
 from tools.files import (run_write, run_read, run_list, run_delete, run_execute, 
                          clear_build_cache, _exe_path)
 from memory.mcp_client import connect as connect_memory
+from tocr_harness import HarnessRunner
 
 # ────────────────────────────── model ───────────────────────────────
 
@@ -692,6 +693,14 @@ def init():
     # repl()
 
     # warmup_model()
+
+    # TOCR-мост (ФТ1): тула py-harness под интерфейс Runner (tocr)
+    cfg.tocr_runner = HarnessRunner({
+        "write":   lambda a: run_write(target=a["path"], content=a["content"]),
+        "execute": lambda a: run_execute(source=a["source"]),
+        "read":    lambda a: run_read(target=a["path"]),
+    })
+
     
     # ui.print_color_table() # dbg
 
@@ -712,6 +721,12 @@ def user_input() -> str | None:
 def main():
     init()
     tests()
+
+    from tocr.store import load_spec
+    spec = load_spec(os.path.join(os.path.dirname(os.path.dirname(__file__)),
+                                  "tocr-mvp", "examples", "hello-harness.yaml"))
+    r = cfg.tocr_runner.exec_card(spec.cards[0])
+    print("tocr bridge:", r.ok, r.details)
 
     agent = Agent()
     while True:
