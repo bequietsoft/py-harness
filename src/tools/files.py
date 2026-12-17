@@ -16,7 +16,7 @@ RUN_RECIPES = {
     ".cpp": ["{exe}"],
     ".py":  ["python", "{src}"],
 }
-BUILD_EXT = frozenset(RUN_RECIPES)            # единый источник для goals
+BUILD_EXT = frozenset(RUN_RECIPES) # единый источник для goals
 LIST_HIDDEN_ARTIFACTS = {".exe", ".o", ".obj", ".out"}
 
 TOOL_SPECS = {
@@ -203,10 +203,11 @@ def run_execute(source: str = "", target: str = "debug") -> str:
         # запомним хэш последней сборки исходника
         h = hashlib.md5(open(src, "rb").read()).hexdigest()
         unchanged = _LAST_BUILD_HASHES.get(src) == h
-        if unchanged and _LAST_BUILD_TARGETS.get(src) == mode:
-            # тот же исходник, тот же режим — повтор впустую: обрываем до запуска
-            return ("error: source unchanged and target already built — "
-                    "call 'write' with new content, or report the result you have")
+        # if unchanged and _LAST_BUILD_TARGETS.get(src) == mode:
+        #     # тот же исходник, тот же режим — повтор впустую: обрываем до запуска
+        #     return ("error: source unchanged and target already built — "
+        #             "call 'write' with new content, or report the result you have")
+        rerun = unchanged and _LAST_BUILD_TARGETS.get(src) == mode
         _LAST_BUILD_HASHES[src] = h
         _LAST_BUILD_TARGETS[src] = mode
 
@@ -237,10 +238,12 @@ def run_execute(source: str = "", target: str = "debug") -> str:
     except OSError:
         pass
 
-    parts = [f"build ok ({mode})"]
-    if unchanged:
+    # parts = [f"build ok ({mode})"]
+    # if unchanged:
+    parts = [f"already built ({mode}), rerun"] if rerun else [f"build ok ({mode})"]
+    if unchanged and not rerun:
         parts.append(f"note: source unchanged — rebuilt as {mode}, "
-                "output is from the rebuilt binary")
+            "output is from the rebuilt binary")
 
     parts.append(f"exit code: {cp.returncode}")
     if cp.stdout.strip():
