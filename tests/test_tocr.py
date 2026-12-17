@@ -13,11 +13,11 @@ import sys
 import tempfile
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-for p in (os.path.join(ROOT, "src"), os.path.join(ROOT, "tocr-mvp")):
+for p in (os.path.join(ROOT, "src"), os.path.join(ROOT, "tocr")):
     if p not in sys.path:
         sys.path.insert(0, p)
 
-import tocr_harness  # noqa: E402
+import tools.tocr as tocr  # noqa: E402
 from tocr.store import load_spec  # noqa: E402
 
 
@@ -35,10 +35,10 @@ def run_sweep(runner, spec):
 def t_direct():
     sbx = tempfile.mkdtemp(prefix="tocr-sbx-")
     try:
-        runner = tocr_harness.HarnessRunner(
-            tocr_harness._local_dispatch(sbx), cwd=sbx)
-        spec = load_spec(os.path.join(ROOT, "tocr-mvp", "examples",
-                                      "hello-harness.yaml"))
+        runner = tocr.HarnessRunner(
+            tocr._local_dispatch(sbx), cwd=sbx)
+        spec = load_spec(os.path.join(
+            ROOT, "tocr", "examples", "hello-harness.yaml"))
         cid, ok = run_sweep(runner, spec)
         return ok and cid == "harness-direct", f"first card={cid}, R ok={ok}"
     finally:
@@ -46,7 +46,7 @@ def t_direct():
 
 
 def t_missing_tool():
-    runner = tocr_harness.HarnessRunner({})  # без тулов и без резерва
+    runner = tocr.HarnessRunner({})  # без тулов и без резерва
     try:
         runner.check({"result": {"type": "process", "cmd": "echo hi",
                                  "expect": {}}})
@@ -66,7 +66,7 @@ def t_parse_report():
         (None, False),
     ]
     for rep, want in cases:
-        ok, _ = tocr_harness.parse_report(rep)
+        ok, _ = tocr.parse_report(rep)
         if ok != want:
             return False, f"parse_report({rep!r}) -> {ok}, want {want}"
     return True, "5 cases"

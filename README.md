@@ -55,7 +55,7 @@ The agent sweeps cards in E-order and stops at the first one that satisfies R.
 Cheap wins at small n; past the crossover n* (computed, not guessed) the
 robust card wins. Mass can be reduced (cache, reuse); complexity cannot.
 
-Engine and details: [tocr-mvp/README.md](tocr-mvp/README.md).
+Engine and details: [tocr/README.md](tocr/README.md).
 
 ## Usage
 1. Install [Ollama](https://ollama.com/download)

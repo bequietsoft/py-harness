@@ -24,7 +24,7 @@
 + Ф1. src/goals.py: Goal + DEFAULT_GOALS + _g_*; ph.py — фасад-реэкспорт; юниты зелёные
 + Ф2. src/tools/: base.py (регистр, @tool, sandboxed, resolve_path) + files.py
       (write/read/list/delete/execute); VAULT_TOOLS → свойство тула; зелёные
-- Ф3. src/model.py: trim, stream_chat, _stream_read, _normal, _LAST_PROMPT → состояние модуля model; зелёные
++ Ф3. src/model.py: trim, stream_chat, _stream_read, _normal, _LAST_PROMPT; tocr-мост в src/tools/tocr (пути parents[2]) → состояние модуля model; зелёные 21/21
 - Ф4. src/agent.py: Agent/Res/Task/_sweep из ph.py; ph.py = фасад + CLI
       (проверить существующий src/agent.py — мёртвый? удалить)
 - Ф5. connect_* API: единая точка подключения плагинов в main
@@ -45,7 +45,7 @@
 - cfg: home, max_sentence, tool_sweep_limit, max_runs, system_prompt (и остальные поля — читаются по месту)
 - schema trace-записи: {name, ok, target, error} + result (vault-тулы)
 
-## TOCR (tocr-mvp)
+## TOCR (tocr)
 + Ядро: core.py (метрика E = M·f(n)², поиск n*), store (YAML-карточки),
   runner (subprocess-адаптер, чек R: stdout_exact / returncode / file_exists)
 + CLI: rank / crossover / run / audit; карточки examples/hello.yaml, sync.yaml
@@ -68,6 +68,7 @@
 - ФT5. Свёртка агента: tocr rank перед прогоном задачи (hello world на lfm3:1.7b)
 - ФT6. Телеметрия массы: HarnessRunner собирает фактическую стоимость
       прогона карты (шаги, время, tool-отчёты, LLM eval_count) → mass_auto
+      телеметрии массы артефакты надо собирать в cfg.home, а не в runner.cwd.
 - ФT7. Оценка f(n) по измерениям: два прогона при n1/n2 → класс роста
 + Правило: пользователь задаёт только R — mass и f(n) измеряются системой
   (ФT6/ФT7); числа в YAML-примерах — эталон-приоры для тестов, не вход

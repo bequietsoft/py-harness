@@ -32,8 +32,8 @@ import sys
 import shutil
 import tempfile
 
-_ROOT = pathlib.Path(__file__).resolve().parent.parent
-_TOCR = _ROOT / "tocr-mvp"
+_ROOT = pathlib.Path(__file__).resolve().parents[2]
+_TOCR = _ROOT / "tocr"
 if str(_TOCR) not in sys.path:
     sys.path.insert(0, str(_TOCR))
 

@@ -1,6 +1,6 @@
-"""Тест TOCR MVP на примере R = "Hello world!".
+"""Тест TOCR на примере R = "Hello world!".
 Чёрный ящик: гоняет CLI как пользователь, не зависит от внутреннего API.
-Запуск: python tests/test_hello.py  (из каталога tocr-mvp/)
+Запуск: python tests/test_hello.py  (из каталога tocr/)
 """
 import subprocess
 import sys

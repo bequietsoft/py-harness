@@ -17,108 +17,110 @@ from ui import ui
 
 # фасад для тестов: они дергают эти имена через ph.*
 from goals import Goal, DEFAULT_GOALS, _goals_from_postchecks, _g_note_cited
+from model import trim, stream_chat
+
 from tools.base import RUNNERS, TOOL_SPECS, VAULT_TOOLS, make_tools
 from tools.files import (run_write, run_read, run_list, run_delete, run_execute, 
                          clear_build_cache, _exe_path)
 from memory.mcp_client import connect as connect_memory
-from tocr_harness import HarnessRunner
+from tools.tocr import HarnessRunner
 
 # ────────────────────────────── model ───────────────────────────────
 
-_LAST_PROMPT = 0        # факт: prompt_eval_count последнего живого вызова
+# _LAST_PROMPT = 0        # факт: prompt_eval_count последнего живого вызова
 
-def trim(history: list, real_used: int = 0) -> list:
-    """Обрезка по факту. Оценок токенов нет: и триггер, и масштаб —
-    реальный prompt_eval_count прошлого вызова. Перелив бюджета →
-    оставляем пропорциональный свежий хвост истории; границу реза
-    сдвигаем, чтобы не оторвать tool-результат от его вызова."""
-    budget = int(cfg.num_ctx * cfg.ctx_budget)
-    if not real_used or real_used <= budget:
-        return history
-    system, tail = history[0], history[1:]
-    keep = max(int(len(tail) * budget / real_used), 2)
-    while keep < len(tail) and tail[len(tail) - keep]["role"] == "tool":
-        keep += 1                       # граница не рвёт пару call/result
-    kept = tail[len(tail) - keep:]
-    ui.hrn(f"context trimmed: {len(tail)} -> {len(kept)} msgs "
-           f"(real {real_used}/{budget} tok)")
-    return [system] + kept
+# def trim(history: list, real_used: int = 0) -> list:
+#     """Обрезка по факту. Оценок токенов нет: и триггер, и масштаб —
+#     реальный prompt_eval_count прошлого вызова. Перелив бюджета →
+#     оставляем пропорциональный свежий хвост истории; границу реза
+#     сдвигаем, чтобы не оторвать tool-результат от его вызова."""
+#     budget = int(cfg.num_ctx * cfg.ctx_budget)
+#     if not real_used or real_used <= budget:
+#         return history
+#     system, tail = history[0], history[1:]
+#     keep = max(int(len(tail) * budget / real_used), 2)
+#     while keep < len(tail) and tail[len(tail) - keep]["role"] == "tool":
+#         keep += 1                       # граница не рвёт пару call/result
+#     kept = tail[len(tail) - keep:]
+#     ui.hrn(f"context trimmed: {len(tail)} -> {len(kept)} msgs "
+#            f"(real {real_used}/{budget} tok)")
+#     return [system] + kept
 
-def _build_payload(messages: list, tools: list | None) -> dict:
-    """Payload запроса. Оценки больше нет — она была нужна только дрейф-чеку."""
-    payload = {
-        "model":      cfg.model,
-        "keep_alive": cfg.keep_alive,
-        "think":      cfg.thinking,
-        "messages":   messages,
-        "stream":     True,
-        "options": {"temperature": cfg.temperature, 
-                    "num_ctx": cfg.num_ctx,
-                    "repeat_penalty": cfg.repeat_penalty},
-    }
-    if tools:
-        payload["tools"] = tools
-    return payload
+# def _build_payload(messages: list, tools: list | None) -> dict:
+#     """Payload запроса. Оценки больше нет — она была нужна только дрейф-чеку."""
+#     payload = {
+#         "model":      cfg.model,
+#         "keep_alive": cfg.keep_alive,
+#         "think":      cfg.thinking,
+#         "messages":   messages,
+#         "stream":     True,
+#         "options": {"temperature": cfg.temperature, 
+#                     "num_ctx": cfg.num_ctx,
+#                     "repeat_penalty": cfg.repeat_penalty},
+#     }
+#     if tools:
+#         payload["tools"] = tools
+#     return payload
 
-def _normal(calls):
-    res = []
-    for i, tc in enumerate(calls):
-        fn = tc.get("function", {})
-        args = fn.get("arguments") or {}
-        if not isinstance(args, dict):      # страховка: ollama отдаёт dict,
-            args = json.loads(args)         # openai-совместимый слой — строку
-        res.append({"id": tc.get("id") or f"c{i}",
-                        "name": fn.get("name", ""),
-                        "args": args})
-    return res
+# def _normal(calls):
+#     res = []
+#     for i, tc in enumerate(calls):
+#         fn = tc.get("function", {})
+#         args = fn.get("arguments") or {}
+#         if not isinstance(args, dict):      # страховка: ollama отдаёт dict,
+#             args = json.loads(args)         # openai-совместимый слой — строку
+#         res.append({"id": tc.get("id") or f"c{i}",
+#                         "name": fn.get("name", ""),
+#                         "args": args})
+#     return res
 
-STAT_KEYS = ("load_duration", "prompt_eval_count", "prompt_eval_duration",
-             "eval_count", "eval_duration")
+# STAT_KEYS = ("load_duration", "prompt_eval_count", "prompt_eval_duration",
+#              "eval_count", "eval_duration")
 
-def _stream_read(payload: dict) -> dict:
-    """Один запрос со стримом: печатает thinking/content на лету,
-    собирает content, calls, stats. Сериализация — одна: тело и в запрос,
-    и в body_bytes."""
-    body = json.dumps(payload, ensure_ascii=False).encode("utf-8")
-    ui.rst()                                    # сброс цвета перед стримом
-    content, calls, stats, in_think = "", [], {}, False
-    with requests.post(f"{cfg.endpoint}/api/chat", data=body,
-                       headers={"Content-Type": "application/json"},
-                       stream=True, timeout=(5, cfg.timeouts["chat"])) as r:
-        for line in r.iter_lines():
-            if not line:
-                continue
-            chunk = json.loads(line)
-            msg = chunk.get("message", {})
-            th = msg.get("thinking") or ""
-            if th:
-                if cfg.debug_show["thinking"]:
-                    print(f"\033[90m{th}\033[0m", end="", flush=True)
-                in_think = True
-            piece = msg.get("content") or ""
-            if piece and in_think:              # граница think → ответ
-                if cfg.debug_show["thinking"]:
-                    print(f"\n{ui.RST}", end="", flush=True)
-                in_think = False
-            if piece:
-                print(piece, end="", flush=True)
-                content += piece
-            if msg.get("tool_calls"):
-                calls.extend(msg["tool_calls"])
-            if chunk.get("done"):
-                stats = {k: chunk[k] for k in STAT_KEYS if k in chunk}
-    print()
-    stats["body_bytes"] = len(body)
-    return {"content": content, "calls": _normal(calls), "stats": stats}
+# def _stream_read(payload: dict) -> dict:
+#     """Один запрос со стримом: печатает thinking/content на лету,
+#     собирает content, calls, stats. Сериализация — одна: тело и в запрос,
+#     и в body_bytes."""
+#     body = json.dumps(payload, ensure_ascii=False).encode("utf-8")
+#     ui.rst()                                    # сброс цвета перед стримом
+#     content, calls, stats, in_think = "", [], {}, False
+#     with requests.post(f"{cfg.endpoint}/api/chat", data=body,
+#                        headers={"Content-Type": "application/json"},
+#                        stream=True, timeout=(5, cfg.timeouts["chat"])) as r:
+#         for line in r.iter_lines():
+#             if not line:
+#                 continue
+#             chunk = json.loads(line)
+#             msg = chunk.get("message", {})
+#             th = msg.get("thinking") or ""
+#             if th:
+#                 if cfg.debug_show["thinking"]:
+#                     print(f"\033[90m{th}\033[0m", end="", flush=True)
+#                 in_think = True
+#             piece = msg.get("content") or ""
+#             if piece and in_think:              # граница think → ответ
+#                 if cfg.debug_show["thinking"]:
+#                     print(f"\n{ui.RST}", end="", flush=True)
+#                 in_think = False
+#             if piece:
+#                 print(piece, end="", flush=True)
+#                 content += piece
+#             if msg.get("tool_calls"):
+#                 calls.extend(msg["tool_calls"])
+#             if chunk.get("done"):
+#                 stats = {k: chunk[k] for k in STAT_KEYS if k in chunk}
+#     print()
+#     stats["body_bytes"] = len(body)
+#     return {"content": content, "calls": _normal(calls), "stats": stats}
 
-def stream_chat(history: list, tools: list | None = None) -> dict:
-    global _LAST_PROMPT                          # до первого обращения
-    messages = trim(history, _LAST_PROMPT)
-    payload = _build_payload(messages, tools)
-    out = _stream_read(payload)
-    if out["stats"].get("prompt_eval_count"):
-        _LAST_PROMPT = out["stats"]["prompt_eval_count"]    # факт на следующий шаг
-    return out
+# def stream_chat(history: list, tools: list | None = None) -> dict:
+#     global _LAST_PROMPT                          # до первого обращения
+#     messages = trim(history, _LAST_PROMPT)
+#     payload = _build_payload(messages, tools)
+#     out = _stream_read(payload)
+#     if out["stats"].get("prompt_eval_count"):
+#         _LAST_PROMPT = out["stats"]["prompt_eval_count"]    # факт на следующий шаг
+#     return out
 
 
 
@@ -670,6 +672,19 @@ def show_system_prompt():
     if not cfg.startup_actions["show_system_prompt"]: return
     ui.hrn(f"system_prompt:\n{cfg.system_prompt}")
 
+def connect_tocr():
+    """ФТ1/ФТ5: мост tocr -> тула py-harness (плагин, как остальные connect_*).
+    Живой run_execute умеет только source (compile&run): cmd даёт
+    явную ошибку регламента, не TypeError."""
+    cfg.tocr_runner = HarnessRunner({
+        "write":   lambda a: run_write(target=a["path"], content=a["content"]),
+        "read":    lambda a: run_read(target=a["path"]),
+        "execute": lambda a: (run_execute(source=a["source"])
+                              if a.get("source")
+                              else "error: execute needs 'source' "
+                                   "(live tool: cmd not supported)"),
+    })
+
 def init():
     apply_args()
     clear_console()
@@ -681,28 +696,16 @@ def init():
     build_system_prompt()
     show_system_prompt()
 
-    # По тулам-плагинам разделение такое:
-    # tools/base.py     — «могу принять тул в реестр»          (никого не импортирует, кроме cfg)
-    # tools/files.py    — «вот мои тула: write, read, ...»     (register_tool при импорте)
-    # memory/mcp_client — «вот мои тула: search, read_note...» (register_tool в connect())
-    # ph.py             — «connect_memory()» — одна строка, ноль деталей
-
-    # connect_files()
+    # connect_files() 
     connect_memory()
+    connect_tocr()
+
     # build_agent()
     # repl()
-
     # warmup_model()
-
-    # TOCR-мост (ФТ1): тула py-harness под интерфейс Runner (tocr)
-    cfg.tocr_runner = HarnessRunner({
-        "write":   lambda a: run_write(target=a["path"], content=a["content"]),
-        "execute": lambda a: run_execute(source=a["source"]),
-        "read":    lambda a: run_read(target=a["path"]),
-    })
-
     
     # ui.print_color_table() # dbg
+
 
 def user_input() -> str | None:
     try:
@@ -716,24 +719,18 @@ def user_input() -> str | None:
     return text
 
 
-
 # main loop
 def main():
     init()
     tests()
-
-    from tocr.store import load_spec
-    spec = load_spec(os.path.join(os.path.dirname(os.path.dirname(__file__)),
-                                  "tocr-mvp", "examples", "hello-harness.yaml"))
-    r = cfg.tocr_runner.exec_card(spec.cards[0])
-    print("tocr bridge:", r.ok, r.details)
 
     agent = Agent()
     while True:
         req = user_input()
         if req is None:
             break
-        
+
+        # TODO - рефакторинг: перенести этот try в agent.handle
         try:
             res = agent.handle(req)
         except (requests.RequestException, json.JSONDecodeError) as e:
