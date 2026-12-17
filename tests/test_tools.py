@@ -53,7 +53,7 @@ def test_absolute_path_behavior():      # документирует решен�
 def test_list_hides_artifacts():
     fresh_sandbox()
     ph.run_write("main.cpp", "int main(){}")
-    open(ph._sbx_path("main.exe"), "wb").close()
+    open(ph.sandbox_path("main.exe"), "wb").close()
     r = ph.run_list("")
     assert "main.cpp" in r, r
     assert "main.exe" not in r, r
@@ -89,8 +89,8 @@ def test_goals_loop_mock():
 
     assert res.done and res.tool is None, res
     assert res.calls == ["write", "execute"], res.calls
-    assert ph._sbx_has("helloworld.cpp")
-    assert ph._sbx_exe_fresh("helloworld.cpp"), "не собран"
+    assert ph.sandbox_has("helloworld.cpp")
+    assert ph.sandbox_exe_fresh("helloworld.cpp"), "не собран"
     assert [e["name"] for e in agent.trace] == ["write", "execute", "message"]
     assert all(e["ok"] for e in agent.trace), agent.trace
     tool_msgs = [m for m in agent.context if m["role"] == "tool"]
@@ -112,7 +112,7 @@ def test_goal_written_not_built():
     res = agent.handle("make helloworld.cpp and run")
 
     assert res.ok, res
-    assert ph._sbx_exe_fresh("helloworld.cpp"), "execute не выполнен"
+    assert ph.sandbox_exe_fresh("helloworld.cpp"), "execute не выполнен"
     joined = " ".join((m.get("content") or "") for m in agent.context)
     assert "not built and run" in joined, joined          # отклонение дошло до модели
 
@@ -130,7 +130,7 @@ def test_edge_success_tool_at_budget():
 
     assert res.ok, res
     assert res.calls == ["write", "execute"], res.calls
-    assert ph._sbx_exe_fresh("helloworld.cpp"), "не собран"
+    assert ph.sandbox_exe_fresh("helloworld.cpp"), "не собран"
 
 def test_give_up_loop_mock():
     """Действие проваливается весь бюджет: ok=False, ровно budget+1 опросов."""
@@ -181,7 +181,7 @@ def test_malformed_then_recover():
 
     assert res.done, res
     assert res.calls == ["write", "execute"], res.calls
-    assert ph._sbx_exe_fresh("x.cpp")
+    assert ph.sandbox_exe_fresh("x.cpp")
 
 def test_trace_resets_per_task():
     """Трейс каждой задачи чист: долги прошлой задачи не переносятся."""

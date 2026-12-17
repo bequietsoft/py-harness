@@ -45,13 +45,13 @@
 + Ф7. shortcuts как данные (shortcuts.json); REPL читает словарь
 - Ф8. (отложено) Backend-интерфейс модели — при втором бэкенде
 + Правило: один шаг = один коммит, ./tests/run_test_tools.sh зелёный до и после
-- Долг: переименовать _sbx_* в публичные имена тестов после Ф2
++ Долг: переименовать _sbx_* в публичные имена тестов после Ф2
 
 - Упорядочить тестирование (одна точка входа, шаги из бэклога в выводе)
 
 ### Ф0-замечание: публичное API ph.py (заморозка)
 - тула: run_write, run_read, run_list, run_delete, run_execute; clear_sandbox
-- песочница: _sbx_path, _sbx_has, _sbx_exe_fresh, _sbx_content, _sbx_cpp_count
+- песочница: sandbox_path, sandbox_has, sandbox_exe_fresh, sandbox_content, sandbox_cpp_count
 - петля: Agent(chat=, max_runs=, .handle, .trace, .context, .goals); Res(поля dataclass); Task(text, goals, budget)
 - цели: Goal(describe, check, at); DEFAULT_GOALS; _g_note_cited
 - модель: trim(history, real_used); BUILD_RECIPES, RUN_RECIPES

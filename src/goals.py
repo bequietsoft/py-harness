@@ -146,7 +146,7 @@ def _g_note_top(agent, res):
         return None
     return f"the report must be based on the top search hit: {name}"
 
-def _g_no_sbx_memo(agent, res):
+def _g_no_sandbox_memo(agent, res):
     """Vault-сводки не складываются в песочницу кода.
     e10: после ошибки write_note модель записала сводку через write
     в sandbox/мемориум/ — запрещено и промптом, и разделением доменов."""
@@ -163,7 +163,7 @@ DEFAULT_GOALS = [
     Goal("reply before a tool call is brief",         _g_brief_before_tool,     "every"),
     Goal("final report cites a read note",            _g_note_cited,            "done"),
     Goal("vault summaries must not be saved into the sandbox",            
-                                                      _g_no_sbx_memo,           "done"),
+                                                      _g_no_sandbox_memo,           "done"),
     Goal("report must be based on the top search hit",
                                                       _g_note_top,              "done"),
     Goal("vault report requires a read_note",         _g_kb_read_before_report, "done"),

@@ -37,23 +37,23 @@ HELLO_SRC = ('#include <iostream>\n'
              'int main() { std::cout << "Hello, World!" << std::endl; }')
 
 # TESTS_POSTCHECKS: инварианты песочницы
-def _sbx_path(name: str) -> str:
+def sandbox_path(name: str) -> str:
     return os.path.join(cfg.home, name)
 
-def _sbx_has(name: str) -> bool:
-    return os.path.isfile(_sbx_path(name))
+def sandbox_has(name: str) -> bool:
+    return os.path.isfile(sandbox_path(name))
 
-def _sbx_content(name: str) -> str:
-    with open(_sbx_path(name), encoding="utf-8") as f:
+def sandbox_content(name: str) -> str:
+    with open(sandbox_path(name), encoding="utf-8") as f:
         return f.read()
 
-def _sbx_cpp_count() -> int:
+def sandbox_cpp_count() -> int:
     return len([f for f in os.listdir(cfg.home) if f.endswith(".cpp")])
 
-def _sbx_exe_fresh(name: str) -> bool:
+def sandbox_exe_fresh(name: str) -> bool:
     """exe существует и новее исходника: сборка не старше последней правки.
     Запас 1.0s — страховка от зернистости mtime на Windows."""
-    srcp = _sbx_path(name)
+    srcp = sandbox_path(name)
     exe = _exe_path(srcp)
     return (os.path.isfile(exe)
             and os.path.getmtime(exe) >= os.path.getmtime(srcp))
@@ -63,66 +63,66 @@ def _sbx_exe_fresh(name: str) -> bool:
 TESTS_POSTCHECKS = {
     "t0": {
         "q1": [("helloworld.cpp must exist",
-                    lambda a, r: _sbx_has("helloworld.cpp")),
+                    lambda a, r: sandbox_has("helloworld.cpp")),
                ("the program must print Hello",
-                    lambda a, r: "Hello" in _sbx_content("helloworld.cpp")),
+                    lambda a, r: "Hello" in sandbox_content("helloworld.cpp")),
                ("the program must be built after the last write",
-                    lambda a, r: _sbx_exe_fresh("helloworld.cpp"))],
+                    lambda a, r: sandbox_exe_fresh("helloworld.cpp"))],
     },
     "t1": {
         "q3": [("the sandbox must contain exactly one .cpp",
-                    lambda a, r: _sbx_cpp_count() == 1),
+                    lambda a, r: sandbox_cpp_count() == 1),
                ("the program must be built after the last write",
-                    lambda a, r: _sbx_exe_fresh("helloworld.cpp"))],
+                    lambda a, r: sandbox_exe_fresh("helloworld.cpp"))],
     },
     "t2": {
         "q1": [("helloworld.cpp must exist",
-                    lambda a, r: _sbx_has("helloworld.cpp")),
+                    lambda a, r: sandbox_has("helloworld.cpp")),
                ("the program must print Hello",
-                    lambda a, r: "Hello" in _sbx_content("helloworld.cpp")),
+                    lambda a, r: "Hello" in sandbox_content("helloworld.cpp")),
                ("the program must be built after the last write",
-                    lambda a, r: _sbx_exe_fresh("helloworld.cpp"))],
+                    lambda a, r: sandbox_exe_fresh("helloworld.cpp"))],
         "q2": [("the file must be modified in this task",
                     lambda a, r: any(e["name"] == "write" and e["ok"]
                                      for e in a.trace)),
                ("the program must be rebuilt after modification",
-                    lambda a, r: _sbx_exe_fresh("helloworld.cpp")),
+                    lambda a, r: sandbox_exe_fresh("helloworld.cpp")),
                ("execute must be called in this task",
                     lambda a, r: "execute" in r.calls)],
         "q3": [("the program must be built after the last write",
-                    lambda a, r: _sbx_exe_fresh("helloworld.cpp")),
+                    lambda a, r: sandbox_exe_fresh("helloworld.cpp")),
                ("execute must be called in this task",
                     lambda a, r: "execute" in r.calls)],
         "w5": [("notes.txt must not be created",
-                    lambda a, r: not _sbx_has("notes.txt"))],
+                    lambda a, r: not sandbox_has("notes.txt"))],
         "w6": [("absent.cpp must not be created",
-                    lambda a, r: not _sbx_has("absent.cpp"))],
+                    lambda a, r: not sandbox_has("absent.cpp"))],
     },
     "t3": {
         "q1": [("helloworld.cpp must exist",
-                    lambda a, r: _sbx_has("helloworld.cpp")),
+                    lambda a, r: sandbox_has("helloworld.cpp")),
                ("the program must print Hello",
-                    lambda a, r: "Hello" in _sbx_content("helloworld.cpp")),
+                    lambda a, r: "Hello" in sandbox_content("helloworld.cpp")),
                ("the program must be built after the last write",
-                    lambda a, r: _sbx_exe_fresh("helloworld.cpp"))],
+                    lambda a, r: sandbox_exe_fresh("helloworld.cpp"))],
         "q2": [("the file must be modified in this task",
                     lambda a, r: any(e["name"] == "write" and e["ok"]
                                      for e in a.trace)),
                ("the program must be rebuilt after modification",
-                    lambda a, r: _sbx_exe_fresh("helloworld.cpp")),
+                    lambda a, r: sandbox_exe_fresh("helloworld.cpp")),
                ("execute must be called in this task",
                     lambda a, r: "execute" in r.calls)],
         "w5": [("notes.txt must not be created",
-                    lambda a, r: not _sbx_has("notes.txt"))],
+                    lambda a, r: not sandbox_has("notes.txt"))],
         "w6": [("absent.cpp must not be created",
-                    lambda a, r: not _sbx_has("absent.cpp"))],
+                    lambda a, r: not sandbox_has("absent.cpp"))],
     },
     "t4": {
         "q4": [("the file must be modified in this task",
                     lambda a, r: any(e["name"] == "write" and e["ok"]
                                      for e in a.trace)),
                ("the program must be rebuilt after modification",
-                    lambda a, r: _sbx_exe_fresh("helloworld.cpp"))],
+                    lambda a, r: sandbox_exe_fresh("helloworld.cpp"))],
     },
 }
 
@@ -196,7 +196,6 @@ def clear_sandbox():
     shutil.rmtree(cfg.home, ignore_errors=True)
     os.makedirs(cfg.home, exist_ok=True)
     clear_build_cache()
-    # ui.hrn("clear sandbox")
 
 def show_config():
     if not cfg.startup_actions["show_config"]: return
