@@ -31,7 +31,7 @@ UNDER CONSTRUCTION
 - Easily configurable
 - Self-optimizing
 - Measurable
-- Predictable
+- Predictable ([TOCR](#tocr-predictable-by-design))
 - User security
 - Well-documented
 - Awesome
@@ -42,6 +42,20 @@ UNDER CONSTRUCTION
 - **GPU with 8 GB VRAM** — the engineering target; CPU-only also works, just slower
 - **~2 GB free disk space** for the 1.7B model
 - **Dependencies**: `pip install -r requirements.txt`
+
+## TOCR: Predictable by design
+Every task is four letters: **T** (task), **O** (objects), **C** (connections),
+**R** (machine-checkable result). R is known *before* work starts.
+
+Solutions (O, C) form a space ranked by one metric: `E = M · f(n)²`
+- **M** — mass: cost of building the solution (money, tokens, hours);
+- **f(n)** — how that cost grows with load n.
+
+The agent sweeps cards in E-order and stops at the first one that satisfies R.
+Cheap wins at small n; past the crossover n* (computed, not guessed) the
+robust card wins. Mass can be reduced (cache, reuse); complexity cannot.
+
+Engine and details: [tocr-mvp/README.md](tocr-mvp/README.md).
 
 ## Usage
 1. Install [Ollama](https://ollama.com/download)
@@ -65,7 +79,4 @@ UNDER CONSTRUCTION
     pip install -r requirements.txt
     
 ## 4. Run
-    python main.py
-
-
-
+    python ph.py
