@@ -38,9 +38,9 @@
       (проверить существующий src/agent.py — мёртвый? удалить)
 - Ф5. connect_* API: единая точка подключения плагинов в main
       (tools.files, tools.memory через mcp_client, shortcuts, goals)
-- Ф6. TODO - перенести try в agent.handle в main()
-- Ф7. shortcuts как данные (shortcuts.json); REPL читает словарь
-- Ф8. (отложено) Backend-интерфейс модели — при втором бэкенде
+      TODO - перенести try в agent.handle в main()
+- Ф6. shortcuts как данные (shortcuts.json); REPL читает словарь
+- Ф7. (отложено) Backend-интерфейс модели — при втором бэкенде
 + Правило: один шаг = один коммит, ./tests/run_test_tools.sh зелёный до и после
 - Долг: переименовать _sbx_* в публичные имена тестов после Ф2
 

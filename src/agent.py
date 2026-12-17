@@ -10,6 +10,8 @@ import time
 from dataclasses import dataclass, field
 from typing import Callable
 
+import requests
+
 from cfg import cfg
 from ui import ui
 from model import stream_chat
@@ -147,8 +149,10 @@ class Agent:
 
 
     def handle(self, task: Task | str, budget: int | None = None) -> Res:
+        # подхватить задачу на входе, используется при тестировании ?
         if isinstance(task, str):
             task = Task(task)
+
         self.goals = task.goals or DEFAULT_GOALS
         self.trace = [] # каждая задача с чистой трассы
         self.context.append({"role": "user", "content": task.text})
@@ -156,8 +160,17 @@ class Agent:
         calls: list[str] = []
         budget = budget or task.budget or self.max_runs
 
-        for run in range(budget + 1): # потолок вызовов модели: budget+1
-            res = self._step(self._pending, calls)
+        for run in range(budget + 1):    # потолок вызовов модели: budget+1
+            
+            # шаг модели:
+            try:
+                res = self._step(self._pending, calls)
+            except (requests.RequestException, json.JSONDecodeError) as e:
+                ui.err(f"error: backend request failed: {type(e).__name__}: {e}")
+                return Res(done=True, ok=False, runs=run + 1)
+
+            # шаг харнес: почему тут а не в main как harness.handle() ?!
+
             res.runs = run + 1
             self._pending = None
 

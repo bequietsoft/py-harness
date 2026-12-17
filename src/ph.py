@@ -7,8 +7,6 @@ import time
 import requests
 import argparse
 
-from typing import Callable
-
 from cfg import cfg
 from ui import ui
 
@@ -23,14 +21,6 @@ from tools.files import (run_write, run_read, run_list, run_delete, run_execute,
 from memory.mcp_client import connect as connect_memory
 from tools.tocr import HarnessRunner
 
-
-# ────────────────────────────── memory ─────────────────────────────
-
-# _mcp_runner остаётся в ph.py (переедет в mcp_client позже, при Ф5 — не сейчас).
-def _mcp_runner(name: str) -> Callable:
-    def run(**kwargs):
-        return cfg.mcp.call(name, kwargs)
-    return run
 
 # ────────────────────────────── harness ─────────────────────────────
 
@@ -363,6 +353,16 @@ def connect_tocr():
                                    "(live tool: cmd not supported)"),
     })
 
+def connect_files():
+    """Ф5: подключение файловых тулов. Регистрация происходит на импорте
+    tools.files; здесь — проверка реестра: молчащий импорт не должен
+    маскировать пустой реестр."""
+    missing = [t for t in ("write", "read", "list", "delete", "execute")
+               if t not in RUNNERS or t not in TOOL_SPECS]
+    if missing:
+        ui.err(f"error: tools not registered: {', '.join(missing)}")
+        sys.exit(1)
+
 def init():
     apply_args()
     clear_console()
@@ -374,13 +374,13 @@ def init():
     build_system_prompt()
     show_system_prompt()
 
-    # connect_files() 
     connect_memory()
+    connect_files() 
     connect_tocr()
 
     # build_agent()
     # repl()
-    # warmup_model()
+    warmup_model()
     
     # ui.print_color_table() # dbg
 
@@ -408,13 +408,8 @@ def main():
         if req is None:
             break
 
-        # TODO - рефакторинг: перенести этот try в agent.handle
-        try:
-            res = agent.handle(req)
-        except (requests.RequestException, json.JSONDecodeError) as e:
-            ui.err(f"error: backend request failed: {type(e).__name__}: {e}")
-            continue
-
+        res = agent.handle(req)
+        
         if res.ok: 
             ui.happy_kitty()
             print()
