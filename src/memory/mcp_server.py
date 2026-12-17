@@ -41,7 +41,6 @@ def search(query: str, top_k: int = 8) -> str:
     return "\n".join(
         f"[{i}] {h['path']} (score={h['score']:.1f})" for i, h in enumerate(hits, 1))
 
-
 # read_note helper
 def _note_outline(text: str) -> str:
     """Структура заметки деревом. Жирные подзаголовки **_..._**
@@ -75,7 +74,6 @@ def _note_outline(text: str) -> str:
         lines.append(prefix + title)
         ancients = ancients[:depth - 1] + [has_next_sibling(i)]
     return "\n".join(lines)
-
 
 @mcp.tool
 def read_note(path: str) -> str:
@@ -111,7 +109,6 @@ def read_note(path: str) -> str:
                 f"outline of the remaining part:\n" + "\n".join(ol))
     return f"{header}\n{text}"
 
-
 @mcp.tool
 def write_note(title: str, body: str, source: str = "", tags: str = "") -> str:
     """Пишет конспект в выходной vault. tags — через запятую, source — исходная заметка."""
@@ -121,6 +118,7 @@ def write_note(title: str, body: str, source: str = "", tags: str = "") -> str:
     path = OUT_DIR / f"{slug}.md"
     if path.exists():
         return f"error: note '{path.name}' exist"
+    path.parent.mkdir(parents=True, exist_ok=True) # cсоздать каталог
     fm = ["---"]
     if tags: fm.append(f"tags: [{', '.join(t.strip() for t in tags.split(','))}]")
     if source: fm.append(f'source: "[[{source}]]"')
@@ -132,7 +130,6 @@ def write_note(title: str, body: str, source: str = "", tags: str = "") -> str:
         print(f"error: write_note rescan_file({str(path)})")
         pass  # OUT_DIR вне корня — write'ы в search попадать и не должны
     return f"write_note: '{path.name}'"
-
 
 def main():
     global INDEX, OUT_DIR
@@ -157,7 +154,6 @@ def main():
         asyncio.run(run())
     else:
         mcp.run()  # stdio — это подключение для py-harness
-
 
 if __name__ == "__main__":
     main()

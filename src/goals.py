@@ -132,12 +132,40 @@ def _g_note_cited(agent, res) -> str | None:
     return (f"final report must cite the name of a note you actually read "
             f"(one of: {', '.join(sorted(set(names)))})")
 
+def _g_note_top(agent, res):
+    """Доклад опирается на первый хит последнего поиска.
+    e10-кейс: модель взяла [2] из 8 и ушла в Catch2 — выбор хита
+    не доверяем модели, проверяет харнес."""
+    s = next((e for e in reversed(agent.trace)
+              if e["name"] == "search" and e.get("ok") and e.get("result")), None)
+    if s is None:
+        return None
+    line = s["result"].strip().splitlines()[0]
+    name = line[4:].split(" (score")[0].strip().split("/")[-1]
+    if not name or name in res.content:
+        return None
+    return f"the report must be based on the top search hit: {name}"
+
+def _g_no_sbx_memo(agent, res):
+    """Vault-сводки не складываются в песочницу кода.
+    e10: после ошибки write_note модель записала сводку через write
+    в sandbox/мемориум/ — запрещено и промптом, и разделением доменов."""
+    used_memory = any(e["name"] in ("search", "read_note") for e in agent.trace)
+    if not used_memory:
+        return None
+    if any(e["name"] == "write" and e["ok"] for e in agent.trace):
+        return "do not save vault summaries into the code sandbox — report to the user instead"
+    return None
 
 DEFAULT_GOALS = [
     Goal("every action must succeed",                 _g_last_action_ok,        "every"),
     Goal("reply must be clean tool-call format",      _g_clean_reply,           "every"),
     Goal("reply before a tool call is brief",         _g_brief_before_tool,     "every"),
     Goal("final report cites a read note",            _g_note_cited,            "done"),
+    Goal("vault summaries must not be saved into the sandbox",            
+                                                      _g_no_sbx_memo,           "done"),
+    Goal("report must be based on the top search hit",
+                                                      _g_note_top,              "done"),
     Goal("vault report requires a read_note",         _g_kb_read_before_report, "done"),
     Goal("task ends with a non-empty report",         _g_report_present,        "done"),
     Goal("a written program is built and run before finishing",

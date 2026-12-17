@@ -33,7 +33,7 @@ class Cfg:
             "happy_kitty":        True    # довольный котенок когда задача done
         }
         self.startup_actions = {
-            "clear_console":      True,
+            "clear_console":      False,
             "clear_sandbox":      True,
             "show_config":        True,
             "show_backend":       True,
