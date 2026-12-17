@@ -36,11 +36,14 @@
 + Ф3. src/model.py: trim, stream_chat, _stream_read, _normal, _LAST_PROMPT; tocr-мост в src/tools/tocr (пути parents[2]) → состояние модуля model; зелёные 21/21
 + Ф4. src/agent.py: Agent/Res/Task/_sweep из ph.py; ph.py = фасад + CLI
       (проверить существующий src/agent.py — мёртвый? удалить)
-- Ф5. connect_* API: единая точка подключения плагинов в main
++ execute: already-built → rerun вместо error (тупик: постчек требовал
+      execute, тул его запрещал; q3 валился после 9 шагов)
++ Ф5. connect_* API: единая точка подключения плагинов в main
       (tools.files, tools.memory через mcp_client, shortcuts, goals)
       TODO - перенести try в agent.handle в main()
-- Ф6. shortcuts как данные (shortcuts.json); REPL читает словарь
-- Ф7. (отложено) Backend-интерфейс модели — при втором бэкенде
++ Ф6. try бэкенд-ошибок перенесён из main() в agent.handle
+- Ф7. shortcuts как данные (shortcuts.json); REPL читает словарь
+- Ф8. (отложено) Backend-интерфейс модели — при втором бэкенде
 + Правило: один шаг = один коммит, ./tests/run_test_tools.sh зелёный до и после
 - Долг: переименовать _sbx_* в публичные имена тестов после Ф2
 
