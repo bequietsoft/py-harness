@@ -57,7 +57,7 @@ TOOL_SPECS = {
     },
 }
 
-_LAST_BUILD_HASHES = {}    # src -> md5 последней сборки
+_LAST_BUILD_HASHES =  {}    # src -> md5 последней сборки
 _LAST_BUILD_TARGETS = {}   # src -> режим последней сборки ('debug'/'release')
 
 def clear_build_cache():
@@ -66,7 +66,10 @@ def clear_build_cache():
 
 # ────────────────────────────── helpers ───────────────────────────────
 
-
+def _file_not_found_report(path) -> str:
+    return f"{cfg.error_tag}: file '{path}' not found. " \
+           f"Call 'list' to see what files exist in '{cfg.home}/'."
+    
 # run_execute _filter_compiler_output helper
 def _is_err_line(ln: str) -> bool:
     """Строка с ошибкой компиляции. Регистронезависимо: g++ пишет
@@ -86,7 +89,7 @@ def _filter_compiler_output(stderr: str, limit: int = 10) -> str:
         if _is_err_line(lines[i]):
             keep.append(lines[i])
             i += 1
-            for _ in range(2):              # исходник + каретка под ошибкой
+            for _ in range(2): # исходник + каретка под ошибкой
                 if (i < len(lines) and lines[i].strip()
                         and not _is_err_line(lines[i])):
                     keep.append(lines[i])
@@ -94,9 +97,9 @@ def _filter_compiler_output(stderr: str, limit: int = 10) -> str:
                 else:
                     break
         else:
-            i += 1                          # строки вне блоков ошибок — мимо
-    if not keep:                            # ошибка без опознаваемых строк:
-        keep = lines[-5:]                   # ошибка почти всегда в конце
+            i += 1        # строки вне блоков ошибок — мимо
+    if not keep:          # ошибка без опознаваемых строк:
+        keep = lines[-5:] # ошибка почти всегда в конце
     keep = keep[:limit]
     if len(keep) < len(lines):
         keep.append("... (compiler output truncated — "
@@ -127,7 +130,7 @@ def run_write(target: str, content: str = "") -> str:
     if os.path.isfile(path):
         with open(path, encoding="utf-8") as f:
             if f.read() == content: return (
-                f"error: content of '{target}' is identical to the "
+                f"{cfg.error_tag}: content of '{target}' is identical to the "
                 "existing file — nothing changed."
             )
     with open(path, "w", encoding="utf-8") as f:
@@ -143,10 +146,8 @@ def run_write(target: str, content: str = "") -> str:
 @sandboxed
 def run_read(target: str) -> str:
     path = resolve_path(target)
-    if not os.path.isfile(path): return (
-        f"error: file '{path}' not found. "
-        f"Call 'list' to see what files exist in '{cfg.home}/'."
-    )
+    if not os.path.isfile(path): 
+        return _file_not_found_report(path)
     with open(path, encoding="utf-8") as f:
         return f"file '{path}' content:\n{f.read()}"
 
@@ -170,21 +171,24 @@ def run_list(target: str = "") -> str:
 def run_execute(source: str = "", target: str = "debug") -> str:
     # 1. исходник обязателен и внутри песочницы
     if not (source or "").strip():
-        return ("error: execute needs the source file: "
-                "execute(source='helloworld.cpp', target='debug')")
+        return (f"{cfg.error_tag}: execute needs the source file, "
+                 "execute(source='helloworld.cpp', target='debug')")
+    
     ext = os.path.splitext(source)[1].lower()
     if ext not in RUN_RECIPES:
-        return (f"error: cannot execute '{source}' — "
+        return (f"{cfg.error_tag}: cannot execute '{source}' — "
                 f"supported: {', '.join(sorted(RUN_RECIPES))}")
+    
     src = resolve_path(source)
     if not os.path.isfile(src):
-        return (f"error: source '{source}' not found — "
-                "call 'write' first, or 'list' to see existing files")
+        return _file_not_found_report(source)
+        # return (f"{cfg.error_tag}: source file '{source}' not found, "
+        #         "call 'write' first, or 'list' to see existing files")
 
     # 2. режим сборки
     mode = (target or "debug").strip().lower() or "debug"
     if mode not in BUILD_RECIPES:
-        return (f"error: unknown build mode '{target}' — use 'debug' or 'release'")
+        return (f"{cfg.error_tag}: unknown build mode '{target}' — use 'debug' or 'release'")
 
     exe = _exe_path(src)
     unchanged = False  
@@ -198,15 +202,11 @@ def run_execute(source: str = "", target: str = "debug") -> str:
                             timeout=cfg.timeouts["build"],
                             stdin=subprocess.DEVNULL)
         if cp.returncode != 0:
-            return f"error: build failed ({mode})\n{_filter_compiler_output(cp.stderr)}"
+            return f"{cfg.error_tag}: build failed ({mode})\n{_filter_compiler_output(cp.stderr)}"
         
         # запомним хэш последней сборки исходника
         h = hashlib.md5(open(src, "rb").read()).hexdigest()
         unchanged = _LAST_BUILD_HASHES.get(src) == h
-        # if unchanged and _LAST_BUILD_TARGETS.get(src) == mode:
-        #     # тот же исходник, тот же режим — повтор впустую: обрываем до запуска
-        #     return ("error: source unchanged and target already built — "
-        #             "call 'write' with new content, or report the result you have")
         rerun = unchanged and _LAST_BUILD_TARGETS.get(src) == mode
         _LAST_BUILD_HASHES[src] = h
         _LAST_BUILD_TARGETS[src] = mode
@@ -224,13 +224,13 @@ def run_execute(source: str = "", target: str = "debug") -> str:
         out = e.stdout or ""
         if isinstance(out, bytes):
             out = out.decode("utf-8", "replace")
-        return (f"error: program timed out after {cfg.timeouts["run"]}s — likely waits "
+        return (f"{cfg.error_tag}: program timed out after {cfg.timeouts["run"]}s — likely waits "
                 "for user input or loops forever; programs must not require "
                 "interactive input\n"
                 f"stdout tail:\n{_truncate_output(out, limit=5)}")
 
     # 5. сборка отчёта
-    reads_stdin = False                     # не прочитали — программа чистая, note не нужен
+    reads_stdin = False # не прочитали — программа чистая, note не нужен
     try:
         STDIN_RE = re.compile(r"cin\s*>>|getline|scanf|fgets|\binput\s*\(")
         with open(src, encoding="utf-8", errors="replace") as f:
@@ -258,9 +258,8 @@ def run_execute(source: str = "", target: str = "debug") -> str:
 @sandboxed
 def run_delete(target: str) -> str:
     path = resolve_path(target)
-    if not os.path.isfile(path):
-        return (f"error: file not found: {path}. "
-            f"Call 'list' to see what files exist in '{cfg.home}/'.")
+    if not os.path.isfile(path): 
+        return _file_not_found_report(path)
     os.remove(path)
     return f"deleted: {path}"
 

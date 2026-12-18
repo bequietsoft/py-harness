@@ -59,7 +59,7 @@ def t_missing_tool():
 
 def t_parse_report():
     cases = [
-        ("error: boom", False),
+        (f"{cfg.error_tag}: boom", False),
         ("ok: fine", True),
         ({"ok": False, "data": "boom"}, False),
         ({"ok": True, "data": "fine"}, True),

@@ -66,7 +66,7 @@ class UI:
         """Отчёт тула: заголовок песочный, тело — белое,
         stdout — голубой как cmd, stderr — красный."""
         self._say(f"called tool: '{name}'", self.SAND)
-        body_is_error = text.startswith("error:")
+        body_is_error = text.startswith(f"{cfg.error_tag}:")
         out = []
         in_stderr = in_stdout = False
         for ln in text.splitlines():

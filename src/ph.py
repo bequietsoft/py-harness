@@ -133,7 +133,7 @@ TESTS_POSTCHECKS = {
 
 def _run_test(test_name: str) -> bool:
     if test_name not in TESTS_SHORTCUTS:
-        ui.err(f"error: unknown test '{test_name}' "
+        ui.err(f"{cfg.error_tag} unknown test '{test_name}' "
                f"(available: {', '.join(TESTS_SHORTCUTS)})")
         return False
 
@@ -183,7 +183,7 @@ def apply_args():
     if not cfg.args.conf:
         return
     if not os.path.isfile(cfg.args.conf):
-        ui.err(f"error: config file not found: '{cfg.args.conf}'")
+        ui.err(f"{cfg.error_tag} config file not found: '{cfg.args.conf}'")
         sys.exit(1)
     with open(cfg.args.conf, encoding="utf-8") as f:
         cfg_json = json.load(f)
@@ -237,14 +237,14 @@ def check_backend():
             timeout=cfg.timeouts["chat"]
         ).json()
     except requests.ConnectionError:
-        ui.err(f"error: endpoint '{cfg.endpoint}' is not reachable")
+        ui.err(f"{cfg.error_tag} endpoint '{cfg.endpoint}' is not reachable")
         sys.exit(1)
 
     name = next((m["name"] for m in info.get("models", [])
                  if m["name"].lower() == cfg.model.lower()
                  or m["name"].lower().startswith(cfg.model.lower())), None)
     if name is None:
-        ui.err(f"error: model '{cfg.model}' not found")
+        ui.err(f"{cfg.error_tag} model '{cfg.model}' not found")
         sys.exit(1)
 
 def check_capabilities():
@@ -254,7 +254,7 @@ def check_capabilities():
             timeout=cfg.timeouts["chat"]
         ).json()
     except requests.ConnectionError:
-        ui.err(f"error: endpoint '{cfg.endpoint}' is not reachable")
+        ui.err(f"{cfg.error_tag} endpoint '{cfg.endpoint}' is not reachable")
         sys.exit(1)
 
     caps = show.get("capabilities")
@@ -341,7 +341,7 @@ def connect_files():
     missing = [t for t in ("write", "read", "list", "delete", "execute")
                if t not in RUNNERS or t not in TOOL_SPECS]
     if missing:
-        ui.err(f"error: tools not registered: {', '.join(missing)}")
+        ui.err(f"{cfg.error_tag} tools not registered: {', '.join(missing)}")
         sys.exit(1)
 
 def init():

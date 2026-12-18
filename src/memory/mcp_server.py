@@ -26,7 +26,7 @@ def search(query: str, top_k: int = 8) -> str:
     # чек на схожесть с файлом (тут спорно- нужно подумать) 
     q = query.strip()
     if FILE_HINT_RE.search(q):
-        return (f"error: '{q}' looks like a file name, not a topic — "
+        return (f"{cfg.error_tag} '{q}' looks like a file name, not a topic — "
                 "sandbox files are read with read/list, not search")
     
     hits = INDEX.search(query, top_k)
@@ -84,7 +84,7 @@ def read_note(path: str) -> str:
         path = LAST_HITS[key]
     note = INDEX.notes.get(path) or INDEX.find_note(path)
     if not note:
-        return (f"error: note '{path}' not found — "
+        return (f"{cfg.error_tag} note '{path}' not found — "
                 "call search and use the number in brackets")
 
     global _READS
@@ -117,7 +117,7 @@ def write_note(title: str, body: str, source: str = "", tags: str = "") -> str:
     slug = re.sub(r"[^\w-]+", "-", title.strip().lower()).strip("-")
     path = OUT_DIR / f"{slug}.md"
     if path.exists():
-        return f"error: note '{path.name}' exist"
+        return f"{cfg.error_tag} note '{path.name}' exist"
     path.parent.mkdir(parents=True, exist_ok=True) # cсоздать каталог
     fm = ["---"]
     if tags: fm.append(f"tags: [{', '.join(t.strip() for t in tags.split(','))}]")
@@ -127,7 +127,7 @@ def write_note(title: str, body: str, source: str = "", tags: str = "") -> str:
     try:
         INDEX.rescan_file(str(path))
     except ValueError:
-        print(f"error: write_note rescan_file({str(path)})")
+        print(f"{cfg.error_tag} write_note rescan_file({str(path)})")
         pass  # OUT_DIR вне корня — write'ы в search попадать и не должны
     return f"write_note: '{path.name}'"
 

@@ -35,11 +35,11 @@ def sandboxed(fn: Callable) -> Callable:
         try:
             return fn(*args, **kwargs)
         except ValueError as e:             # resolve_path: выход из песочницы
-            return f"error: {e}"
+            return f"{cfg.error_tag}: {e}"
         except (TypeError, AttributeError):
             raise                           # баг кода — не прятать
         except Exception as e:              # open, os.remove, subprocess — страховка
-            return f"error: runner failure: {type(e).__name__}: {e}"
+            return f"{cfg.error_tag} runner failure: {type(e).__name__}: {e}"
     return wrapper
 
 

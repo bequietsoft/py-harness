@@ -102,9 +102,9 @@ class Agent:
 
         start_tool_time = time.perf_counter()
         tool_report = fn(**args) if fn else \
-            f"error: no runner for tool '{last_tool_call['name']}'"
+            f"{cfg.error_tag} no runner for tool '{last_tool_call['name']}'"
         tool_time = time.perf_counter() - start_tool_time
-        ok = not tool_report.lower().startswith("error")
+        ok = not tool_report.lower().startswith(f"{cfg.error_tag}")
 
         # таргет трейса по контракту тула: execute — source, остальные — target
         tkey = "source" if last_tool_call["name"] == "execute" else "target" # TODO плохо - разделить на разные своства
@@ -144,78 +144,87 @@ class Agent:
         if ok:
             if cfg.debug_show["done"]: ui.hrn("task: done")
         else:
-            ui.err(f"error: goals unmet after {res.runs} step(s)")
+            ui.err(f"{cfg.error_tag} goals unmet after {res.runs} step(s)")
         return res
 
-
     def handle(self, task: Task | str, budget: int | None = None) -> Res:
-        # подхватить задачу на входе, используется при тестировании ?
+        # подхватить задачу на входе, используется при тестировании ?!
         if isinstance(task, str):
             task = Task(task)
 
-        self.goals = task.goals or DEFAULT_GOALS
         self.trace = [] # каждая задача с чистой трассы
+        self.goals = task.goals or DEFAULT_GOALS
         self.context.append({"role": "user", "content": task.text})
         self._pending = None
         calls: list[str] = []
         budget = budget or task.budget or self.max_runs
 
-        for run in range(budget + 1):    # потолок вызовов модели: budget+1
+        for run in range(budget + 1): # потолок вызовов модели budget+1
             
             # шаг модели:
             try:
                 res = self._step(self._pending, calls)
             except (requests.RequestException, json.JSONDecodeError) as e:
-                ui.err(f"error: backend request failed: {type(e).__name__}: {e}")
+                ui.err(f"{cfg.error_tag} backend request failed: {type(e).__name__}: {e}")
                 return Res(done=True, ok=False, runs=run + 1)
 
-            # шаг харнес: почему тут а не в main как harness.handle() ?!
+            # шаг харнес:
 
             res.runs = run + 1
             self._pending = None
 
             if run == budget:
-                res.done = True # потолок: done-цели обязаны отработать
+                res.done = True # потолок: done - цели обязаны отработать ?! что за комент 
 
             # бюджет = успешные вызовы тулов: бюджетный успех завершает
             # решение: цели 'done' проверяются на нём же, без нового хода
+            # ?! вот спорный код 
             solved = sum(1 for e in self.trace
-                         if e["ok"] and e["name"] != "message")
+                         if e["ok"] and e["name"] != "message") 
             if res.tool and self.trace[-1]["ok"] and solved >= budget:
                 res.done = True
 
-            fails = []
-            for g in self.goals:
-                if g.at == "done" and not res.done:
-                    continue
-                try:
-                    msg = g.check(self, res)
-                except Exception as e:
-                    msg = f"goal check error: {type(e).__name__}: {e}"
-                if msg:
-                    fails.append(msg if msg == g.describe # дедупликация репромпта
-                                 else f"{g.describe} — {msg}")
-
-            if not fails:
-                if res.done:
-                    return self._finish(res, ok=True)
+            # проверка условий
+            fails = self._validate_goals(res)
+            if fails:
                 if run < budget:
                     self._pending = self._tool_msg(
-                        res, "Reply with a short report to the user now.")
+                        res, "Solution rejected: " + "; ".join(fails)
+                                + ". Search for another way — one tool call per reply.")
                     continue
-                raise RuntimeError(          # недостижимо: не-done без fails
-                    "task loop: no done, no fails on ceiling")
+                else:
+                    return self._finish(res, ok=False)   
+            # условия выполнены:
 
+            if res.done:
+                return self._finish(res, ok=True)
+            
             if run < budget:
                 self._pending = self._tool_msg(
-                    res, "Solution rejected: " + "; ".join(fails)
-                         + ". Search for another way — one tool call per reply.")
+                    res, "Reply with a short report to the user now.")
                 continue
-            return self._finish(res, ok=False)      # бюджет исчерпан
+
+            raise RuntimeError( # недостижимо: не-done без fails
+                "task loop: no done, no fails on ceiling")
+
+           
 
         raise RuntimeError("task loop: ceiling without finish")  # недостижимо
 
-
+    def _validate_goals(self, res):
+        fails = []
+        for g in self.goals:
+            if g.at == "done" and not res.done:
+                continue
+            try:
+                msg = g.check(self, res)
+            except Exception as e:
+                msg = f"goal check error: {type(e).__name__}: {e}"
+            if msg:
+                fails.append(msg if msg == g.describe # дедупликация репромпта
+                                else f"{g.describe} — {msg}")
+        return fails
+                
     @staticmethod
     def _tool_msg(res: Res, instruction: str = None) -> dict:
         content = res.tool_report
@@ -233,6 +242,7 @@ class Agent:
         """После завершения задачи крупные tool-отчёты сжимаются в заглушку:
         содержание уже переработано в доклад модели. id и role сохраняются —
         формат пары call/result не ломается. Последний ход не трогаем."""
+        # TODO сохранять в memory как task-tool-res ?
         for i, m in enumerate(history[1:-1]):
             s = len(m.get("content", ""))
             if m.get("role") == "tool" and s > cfg.tool_sweep_limit:

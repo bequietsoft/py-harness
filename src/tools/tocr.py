@@ -45,7 +45,7 @@ def parse_report(rep) -> tuple[bool, str]:
     if rep is None:
         return False, "tool returned None"
     if isinstance(rep, str):
-        return not rep.strip().lower().startswith("error"), rep
+        return not rep.strip().lower().startswith(f"{cfg.error_tag}"), rep
     if isinstance(rep, dict):
         return bool(rep.get("ok", True)), str(rep.get("data", rep))
     ok = getattr(rep, "ok", True)
@@ -163,7 +163,7 @@ def _local_dispatch(sbx: str) -> dict:
     def read(a):
         p = pathlib.Path(sbx, a["path"])
         if not p.exists():
-            return f"error: no such file: {a['path']}"
+            return f"{cfg.error_tag} no such file: {a['path']}"
         return p.read_text(encoding="utf-8")
 
     def execute(a):
@@ -172,20 +172,20 @@ def _local_dispatch(sbx: str) -> dict:
         if src:  # новый контракт: собрать и запустить исходник из песочницы
             p = pathlib.Path(sbx, src)
             if not p.exists():
-                return f"error: no such file: {src}"
+                return f"{cfg.error_tag} no such file: {src}"
             runner = HarnessRunner(use_subprocess=True, cwd=sbx)
             if src.endswith((".cpp", ".cc", ".c")):
                 exe = pathlib.Path(src).stem + (".exe" if os.name == "nt" else "")
                 rc, out, err = runner._run_local(f'g++ "{src}" -o "{exe}"')
                 if rc != 0:
-                    return f"error: compile rc={rc}: {err.strip()}"
+                    return f"{cfg.error_tag} compile rc={rc}: {err.strip()}"
                 rc, out, err = runner._run_local(f'"{exe}"')
             else:  # .py и прочее — как скрипт
                 rc, out, err = runner._run_local(f'"{sys.executable}" "{src}"')
-            return out if rc == 0 else f"error: rc={rc}: {err.strip()}"
+            return out if rc == 0 else f"{cfg.error_tag} rc={rc}: {err.strip()}"
         if cmd:  # старый контракт: готовая shell-команда
             rc, out, err = HarnessRunner(use_subprocess=True, cwd=sbx)._run_local(cmd)
-            return out if rc == 0 else f"error: rc={rc}: {err.strip()}"
+            return out if rc == 0 else f"{cfg.error_tag} rc={rc}: {err.strip()}"
         return "error: execute needs 'source' or 'cmd'"
 
 

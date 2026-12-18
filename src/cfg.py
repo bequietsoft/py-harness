@@ -41,6 +41,7 @@ class Cfg:
         }
         self.user_language        = "russian (русский)"
         self.code_stack           = "c++"
+        self.error_tag            = "error"
         self.exit_commands        = ("", "exit", "quit", "bye", "q", "e")
 
         # не входящие в cfg.json:

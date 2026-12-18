@@ -10,6 +10,8 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 import src.ph as ph
 
+cfg = ph.cfg
+
 def fresh_sandbox():
     shutil.rmtree(ph.cfg.home, ignore_errors=True)
     os.makedirs(ph.cfg.home)
@@ -33,15 +35,15 @@ def test_identical_write_rejected():
     fresh_sandbox()
     ph.run_write("a.txt", "hello")
     r = ph.run_write("a.txt", "hello")
-    assert r.startswith("error:"), r
+    assert r.startswith(f"{cfg.error_tag}:"), r
     assert "identical" in r, r
 
 def test_escape_sandbox_rejected():
     fresh_sandbox()
     r = ph.run_write("../evil.txt", "x")
-    assert r.startswith("error:"), r
+    assert r.startswith(f"{cfg.error_tag}:"), r
     r = ph.run_read("../../etc/passwd")
-    assert r.startswith("error:"), r
+    assert r.startswith(f"{cfg.error_tag}:"), r
     assert not os.path.exists("evil.txt"), "файл записался снаружи песочницы"
 
 def test_absolute_path_behavior():      # документирует решение №5
@@ -61,15 +63,15 @@ def test_list_hides_artifacts():
 def test_execute_source_semantics():
     fresh_sandbox()
     r = ph.run_execute(source="a.cpp")
-    assert r.startswith("error:") and "not found" in r, r   # файла нет
+    assert r.startswith(f"{cfg.error_tag}:") and "not found" in r, r   # файла нет
     ph.run_write("a.cpp", "int main(){}")
     ph.run_write("b.cpp", "int main(){}")
     r = ph.run_execute(source="a.cpp")
     assert "build ok" in r, r          # два исходника — не помеха: путь явный
     r = ph.run_execute(source="missing.cpp")
-    assert r.startswith("error:") and "not found" in r, r
+    assert r.startswith(f"{cfg.error_tag}:") and "not found" in r, r
     r = ph.run_execute(source="a.txt")
-    assert r.startswith("error:") and "cannot execute" in r, r
+    assert r.startswith(f"{cfg.error_tag}:") and "cannot execute" in r, r
 
 
 # ────────────────────────────── goals ──────────────────────────────
